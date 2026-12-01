@@ -202,6 +202,16 @@ class JournalProcessingTestCase(TestCase):
         self.assertEqual(HabitTracked.objects.count(), 1)
         self.assertEqual(HabitTracked.objects.get().note, "#food eaten > a lot")
 
+    def test_the_anchor_of_a_tasks_line_is_no_part_of_the_note(self):
+        """A line ticked in `tc journal` ends with its task's anchor."""
+        journal = self._create_journal(
+            "- [x] Plan the menu #food (5/21) ^t91bd0a44\r\nA good day."
+        )
+
+        process_journal_entry(journal)
+
+        self.assertEqual(HabitTracked.objects.get().note, "#food (5/21)")
+
 
 class JournalBoardCheckTestCase(TestCase):
     """process_journal_entry(user=...) ticks matching current-board tasks."""

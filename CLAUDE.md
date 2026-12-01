@@ -65,6 +65,7 @@ This is a Django-based personal productivity application with a Vue.js frontend.
 - A **task** is something planned (for a day, a week, a month): a `Task` row, made when an item is planned or a line is written into a plan. It stays once done, and done is the task's, whatever plan it is read from.
 - A plan is its `PlanLine` rows and a reflection its `ReflectionLine` rows; `plan.focus` and `reflection.good|better|best` are those lines as text (read-only properties). Get a document with `services.tasks.documents.plan_for` / `reflection_for`, write text into one with `documents.write`, and change tasks through `services/tasks/operations.py`.
 - A task lives in the stream of a board, so access to the board is access to the task: `Task.objects.visible_to(user)` / `editable_by(user)`.
+- A task's text may carry tokens (`services/tasks/tokens.py`): `@daily` takes one step a day and is carried onto each next day's Daily plan until done (`services/tasks/daily.py`, run where a day's plan is read), `@20:00` is when the phones remind. `Task.repeat` and `Task.remind_at` are read from the text on save; lists and reflections show the text without the tokens. The one exception to "done is the task's": a daily task read from a Daily plan is done when it had a step on that day. A hashtag in a task tracks the habit when a step is done.
 - Design and what is left: `docs/design/tasks.md`.
 
 ### Habits: metrics, roles and places

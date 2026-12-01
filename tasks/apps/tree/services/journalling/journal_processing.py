@@ -54,10 +54,11 @@ def process_journal_entry(journal_added, skip_habits=False, story=None, user=Non
         return
 
     # Hashtags name the habits of whoever wrote the entry, and are tracked on
-    # their Daily thread.
+    # their Daily thread. A task's line ends with its anchor, which is no part
+    # of the note.
     author_id = journal_added.thread.user_id
 
-    triplets = habits_line_to_habits_tracked(comment, author_id)
+    triplets = habits_line_to_habits_tracked(strip_anchors(comment), author_id)
     if not triplets:
         return
 

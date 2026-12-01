@@ -13,6 +13,12 @@ def reads_only(request):
     return getattr(view, "read_only_tokens", False)
 
 
+def may_write(request):
+    """Whether a read may also write what reading it makes (a daily task
+    carried onto the day's plan): not for a read-only token."""
+    return not getattr(request.auth, "read_only", False)
+
+
 class TokenAuthentication(authentication.TokenAuthentication):
     """``Authorization: Token <key>``, the key being that of one of the
     user's ``ApiToken``s. A read-only token gets nothing that writes."""

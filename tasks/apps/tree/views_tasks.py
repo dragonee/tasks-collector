@@ -12,8 +12,10 @@ from rest_framework import serializers, status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
+from tasks.apps.common.authentication import may_write
+
 from .models import Board, Task, Thread
-from .services.tasks import agenda, documents
+from .services.tasks import agenda, daily, documents
 from .services.tasks import operations as tasks
 from .services.today import operations as today
 from .services.trips.operations import StoryNotFoundError, StoryStoppedError
@@ -83,8 +85,10 @@ class CompleteSerializer(serializers.Serializer):
 
 
 class ReopenSerializer(serializers.Serializer):
-    # How many steps the caller saw done; see ``tasks.reopen``.
+    # How many steps the caller saw done, and the day of the plan the step
+    # is taken back on; see ``tasks.reopen``.
     done_count = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    day = serializers.DateField(required=False, allow_null=True)
 
 
 def _valid(serializer_class, data):
@@ -105,15 +109,21 @@ def _plan(user, thread_name, day, create=False):
     )
 
 
-def _described(task, user):
-    return agenda.describe([agenda.task_shown(task, user)], user)[0]
+def _described(task, user, day=None):
+    """``task`` as clients are told it; with ``day``, as read from the Daily
+    plan of that day."""
+    return agenda.describe([agenda.task_shown(task, user, day=day)], user)[0]
 
 
 @api_view(["GET"])
 def task_agenda(request):
     """What the caller has planned around ``date``: the plan of the day, of
-    its week and of its month, each task with whether it is done."""
+    its week and of its month, each task with whether it is done. A daily
+    task is carried onto the day's plan first (not for a read-only token)."""
     day = _valid(DaySerializer, request.query_params)["date"]
+
+    if may_write(request):
+        daily.carry(request.user, day)
 
     body = {"date": day}
     for key, thread_name in AGENDA_PLANS:
@@ -201,6 +211,8 @@ def task_unplan(request, task_id):
 
     if not Task.objects.filter(pk=task_id).exists():
         return Response(status=status.HTTP_204_NO_CONTENT)
+    # Taken off its latest day a daily task no longer repeats.
+    task.refresh_from_db()
     return Response(_described(task, request.user))
 
 
@@ -258,7 +270,7 @@ def task_complete(request, task_id):
         )
 
     task.refresh_from_db()
-    return Response(_described(task, request.user))
+    return Response(_described(task, request.user, day=data["day"]))
 
 
 @api_view(["POST"])
@@ -266,12 +278,13 @@ def task_complete(request, task_id):
 def task_reopen(request, task_id):
     """Take back the last step done on the task. With ``done_count`` (how
     many steps the caller saw done) only while the task has that many: the
-    same request sent again takes nothing more back."""
+    same request sent again takes nothing more back. With ``day``, only
+    while the last step was done on that day."""
     task = _task(request, task_id)
     data = _valid(ReopenSerializer, request.data)
 
     today.lock_day(request.user)
-    tasks.reopen(task, done_count=data.get("done_count"))
+    tasks.reopen(task, done_count=data.get("done_count"), day=data.get("day"))
 
     task.refresh_from_db()
-    return Response(_described(task, request.user))
+    return Response(_described(task, request.user, day=data.get("day")))

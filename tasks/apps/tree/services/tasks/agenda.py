@@ -11,8 +11,9 @@ from ..progress import (
     parse_progress,
     render_progress,
 )
-from . import documents
+from . import daily, documents
 from .operations import MARK_BY_FIELD, display_text
+from .tokens import DAILY
 
 
 @dataclass(frozen=True)
@@ -72,13 +73,24 @@ def _marks(tasks, user):
     return {line.task_id: MARK_BY_FIELD[line.field] for line in lines}
 
 
-def of_task(task, marks):
-    """``task`` as a task to show; ``marks`` as ``_marks`` gives them."""
+def of_task(task, marks, day=None, steps=None):
+    """``task`` as a task to show; ``marks`` as ``_marks`` gives them.
+
+    ``day`` is for a task read from the Daily plan of that day, ``steps``
+    the steps done on it as ``daily.steps_on`` gives them. A daily task is
+    done there when it had a step that day, and shows that step, "(4/21)";
+    open, it shows the step it is on, "(5/21)". ``total`` and ``done_count``
+    stay the task's.
+    """
     counted = parse_progress(task.text) is not None
+    done, step = task.done, None
+    if day is not None and task.repeat == DAILY:
+        step = (steps or {}).get((task.pk, day))
+        done = step is not None
     return AgendaTask(
-        text=display_text(task),
-        done=task.done,
-        mark=None if counted else marks.get(task.pk),
+        text=display_text(task, step),
+        done=done,
+        mark=None if counted or not done else marks.get(task.pk),
         id=str(task.pk),
         anchor=task.anchor,
         total=task.total,
@@ -87,14 +99,17 @@ def of_task(task, marks):
     )
 
 
-def task_shown(task, user):
-    """One task as a task to show to ``user``."""
-    return of_task(task, _marks([task], user))
+def task_shown(task, user, day=None):
+    """One task as a task to show to ``user``; with ``day``, as read from
+    the Daily plan of that day (see ``of_task``)."""
+    steps = daily.steps_on([task], [day]) if day is not None else None
+    return of_task(task, _marks([task], user), day=day, steps=steps)
 
 
 def tasks_of(plan, user):
     """The lines of ``plan`` as tasks, in the plan's order; blank lines are
-    left out. A task is done or not whatever plan it is read from."""
+    left out. A task is done or not whatever plan it is read from, but for a
+    daily task on a Daily plan: done when it had a step on the plan's day."""
     if plan is None:
         return []
 
@@ -103,13 +118,19 @@ def tasks_of(plan, user):
     reflection = documents.reflection_for(plan.thread, plan.pub_date)
     reflection_lines = documents.rows(reflection) if reflection is not None else []
 
-    marks = _marks([line.task for line in lines if line.task_id], user)
+    tasks = [line.task for line in lines if line.task_id]
+    marks = _marks(tasks, user)
+
+    day = steps = None
+    if plan.thread.name == Thread.DAILY:
+        day = plan.pub_date
+        steps = daily.steps_on(tasks, [day])
 
     return [
         (
             _plain_line(line.text, reflection_lines)
             if line.task is None
-            else of_task(line.task, marks)
+            else of_task(line.task, marks, day=day, steps=steps)
         )
         for line in lines
     ]
@@ -159,8 +180,8 @@ def describe(shown, user):
                 # None for a plain line: nothing was done with it as a task.
                 "id": one.id,
                 "anchor": one.anchor,
-                # As written, and as lists show it: a counted task with the
-                # step it is on.
+                # As written, and as lists show it: without its tokens, a
+                # counted task with the step it is on.
                 "text": task.text if task is not None else one.text,
                 "display": one.text,
                 "done": one.done,
@@ -168,6 +189,14 @@ def describe(shown, user):
                 "total": one.total,
                 "done_count": one.done_count,
                 "completed_at": task.completed_at if task is not None else None,
+                # "daily" for a task that repeats (``daily``), and the time
+                # the phones remind at while it is open, "20:00".
+                "repeat": (task.repeat or None) if task is not None else None,
+                "remind_at": (
+                    task.remind_at.strftime("%H:%M")
+                    if task is not None and task.remind_at is not None
+                    else None
+                ),
                 "board": (
                     {
                         "id": board.pk,
