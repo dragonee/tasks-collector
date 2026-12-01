@@ -88,14 +88,19 @@ final class TodayModel {
     init(_ services: AppServices) {
         self.services = services
         // Whenever the outbox gets somewhere: see what is left of the queue,
-        // and fetch the plans again once calls have been sent.
+        // and fetch the plans again once calls have been sent. The reminders
+        // follow: a call sent is no longer in the outbox, so the kept plans
+        // are fetched again to have it (they would say open with nothing
+        // queued), and one refused no longer counts as done.
         Task { [weak self, sync = services.outboxSync] in
             for await _ in sync.states() {
                 guard let self else { return }
                 if await self.syncQueue() {
                     await self.reload()
+                    await self.services.refreshSavedPlans()
                 } else {
                     self.show()
+                    self.services.reminders.plan()
                 }
             }
         }
@@ -111,6 +116,16 @@ final class TodayModel {
     func nextDay() { go(to: selectedDate.adding(days: 1)) }
 
     func goToToday() { go(to: .today()) }
+
+    /// Today's list, fetched again even when it is the one in view: a
+    /// reminder was tapped.
+    func openToday() {
+        if isToday {
+            Task { await reload() }
+        } else {
+            goToToday()
+        }
+    }
 
     private func go(to day: Day) {
         guard day != selectedDate else { return }
@@ -215,6 +230,7 @@ final class TodayModel {
             await outbox.update(again)
             await syncQueue()
             show()
+            services.reminders.plan()
             services.outboxSync.kick()
         }
     }
@@ -225,6 +241,7 @@ final class TodayModel {
             await outbox.remove(item)
             queue.discard(item.id)
             show()
+            services.reminders.plan()
         }
     }
 
@@ -309,6 +326,7 @@ final class TodayModel {
             let api = try TasksClient(snapshot)
             let fetched = try await api.agenda(date: day)
             await services.savedPlans.save(account: account, day: day, agenda: fetched)
+            services.reminders.plan()
             let trip = try await api.listTrips(page: 1, pageSize: 1).active.first
             // A later fetch is on its way: its answer is the one to show.
             guard generation == reloads else { return }
@@ -372,6 +390,7 @@ final class TodayModel {
             await outbox.enqueueTask(op, published: published)
             await syncQueue()
             show()
+            services.reminders.plan()
             services.outboxSync.kick()
         }
     }
@@ -397,6 +416,11 @@ final class TodayModel {
         // Open ones first; the plan's order within each group.
         let rows = agenda.daily.tasks.withPending(ops, on: day)
         tasks = rows.filter { !$0.done } + rows.filter(\.done)
+        // A task with a time is reminded of: the first one on a list is
+        // when the user is asked to let the app notify.
+        if rows.contains(where: { $0.remindAt != nil }) {
+            services.reminders.askToNotify()
+        }
         // Said with the list it is about: set earlier, it would show above
         // the list still in view while the queue is read.
         savedAt = agendaSavedAt

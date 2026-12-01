@@ -141,6 +141,96 @@ struct TaskOpTests {
         #expect([bank].withPending([remove], on: tomorrow) == [bank])
     }
 
+    // MARK: A daily task
+
+    private let yesterday = "2026-11-10"
+
+    /// Open on the day's plan, on its fifth step of 21.
+    private let journal = PlannedTask(
+        id: "t-j",
+        text: "Write journal #journal (21) @daily @20:00",
+        display: "Write journal #journal (5/21)",
+        total: 21,
+        doneCount: 4,
+        repeats: "daily",
+        remindAt: "20:00"
+    )
+
+    @Test func aDailyTaskTickedIsDoneForTheDayAtOnceAndShowsTheStepsDone() throws {
+        let ticked = try single([journal].withPending([op(.complete, journal)], on: day))
+
+        #expect(ticked.done)
+        #expect(ticked.doneCount == 5)
+        #expect(ticked.display == "Write journal #journal (5/21)")
+        // Ticked again the same day: one step a day.
+        let twice = try single([journal].withPending([op(.complete, journal), op(.complete, ticked)], on: day))
+        #expect(twice.doneCount == 5)
+    }
+
+    @Test func aDailyTaskUntickedIsOpenForTheDayAgain() throws {
+        let tick = op(.complete, journal)
+        let ticked = try single([journal].withPending([tick], on: day))
+
+        let open = try single([journal].withPending([tick, op(.reopen, ticked)], on: day))
+        #expect(!open.done)
+        #expect(open.doneCount == 4)
+        #expect(open.display == "Write journal #journal (5/21)")
+
+        // The same from a row the server says is done for the day.
+        let fromServer = try single([ticked].withPending([op(.reopen, ticked)], on: day))
+        #expect(!fromServer.done)
+        #expect(fromServer.doneCount == 4)
+    }
+
+    @Test func todaysTickLeavesTomorrowsLineOpenOnTheStepAfter() throws {
+        // The server put it on tomorrow's plan, open, on the same step.
+        let tick = op(.complete, journal)
+
+        let onTomorrow = try single([journal].withPending([tick], on: tomorrow))
+
+        #expect(!onTomorrow.done)
+        #expect(onTomorrow.doneCount == 5)
+        #expect(onTomorrow.display == "Write journal #journal (6/21)")
+    }
+
+    @Test func yesterdaysTickedLineKeepsItsStepThroughTodaysTick() throws {
+        var doneYesterday = journal
+        doneYesterday.done = true
+        doneYesterday.display = "Write journal #journal (4/21)"
+        doneYesterday.doneCount = 4
+
+        let seen = try single([doneYesterday].withPending([op(.complete, journal)], on: yesterday))
+
+        #expect(seen.done)
+        #expect(seen.doneCount == 5)
+        #expect(seen.display == "Write journal #journal (4/21)")
+    }
+
+    @Test func onTheWeeksPlanADailyTaskIsDoneOnlyAtItsTotal() throws {
+        let step = try single([journal].withPending([op(.complete, journal)], on: nil))
+        #expect(!step.done)
+        #expect(step.display == "Write journal #journal (6/21)")
+
+        var last = journal
+        last.doneCount = 20
+        last.display = "Write journal #journal (21/21)"
+        let all = try single([last].withPending([op(.complete, last)], on: nil))
+        #expect(all.done)
+        #expect(all.display == "Write journal #journal (21/21)")
+    }
+
+    @Test func theRowIsRebuiltFromWhatTheServerShowedNotFromWhatWasWritten() throws {
+        let timed = PlannedTask(
+            id: "t-y", text: "Do y (3) @20:00", display: "Do y (1/3)", total: 3, remindAt: "20:00"
+        )
+
+        let stepped = try single([timed].withPending([op(.complete, timed)], on: day))
+
+        #expect(stepped.display == "Do y (2/3)")
+        // What was written is the server's to change.
+        #expect(stepped.text == "Do y (3) @20:00")
+    }
+
     // MARK: QueuedTaskOps: which calls a list still has to show
 
     private func item(_ id: String, _ createdAt: Int64, failed: Bool = false) -> OutboxItem {

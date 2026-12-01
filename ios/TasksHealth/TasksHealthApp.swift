@@ -45,6 +45,8 @@ final class AppServices {
     let healthSync: HealthSync
     let location = LocationProvider()
     let tracker: TripTracker
+    let reminders: ReminderCenter
+    let navigation = Navigation()
 
     private(set) lazy var main = MainModel(self)
     private(set) lazy var today = TodayModel(self)
@@ -62,6 +64,11 @@ final class AppServices {
         outboxSync = OutboxSync(settings: settings, outbox: outbox)
         healthSync = HealthSync(settings: settings, health: health)
         tracker = TripTracker(settings: settings, location: location, store: breadcrumbs)
+        reminders = ReminderCenter(settings: settings, outbox: outbox, savedPlans: savedPlans)
+        reminders.onOpen = { [unowned self] in
+            navigation.tab = .today
+            today.openToday()
+        }
     }
 
     /// The app was opened or brought back: deliver what was queued, record
@@ -79,12 +86,15 @@ final class AppServices {
 
     /// Keep today's and tomorrow's plans on the phone, so a plan written on
     /// the web in the evening is on the Today list the next morning, with a
-    /// connection or without. Without one now, what is kept stays.
+    /// connection or without. Without one now, what is kept stays. The
+    /// reminders are planned from them, fetched or not.
     func refreshSavedPlans() async {
         let snapshot = settings.snapshot
-        guard snapshot.isConfigured, let api = try? TasksClient(snapshot) else { return }
-        let account = SavedPlans.account(serverUrl: snapshot.serverUrl, apiToken: snapshot.apiToken)
-        try? await savedPlans.refresh(api, account: account)
+        if snapshot.isConfigured, let api = try? TasksClient(snapshot) {
+            let account = SavedPlans.account(serverUrl: snapshot.serverUrl, apiToken: snapshot.apiToken)
+            try? await savedPlans.refresh(api, account: account)
+        }
+        await reminders.plan().value
     }
 
     /// Push the health metrics, unless that was done within the hour.
@@ -101,12 +111,13 @@ final class AppServices {
     }
 
     /// iOS woke the app in the background: sync what can be synced, and ask
-    /// to be woken again.
+    /// to be woken again. The outbox goes first, so the plans fetched after
+    /// it (and the reminders planned from them) have what it sent.
     func backgroundRefresh() async {
         BackgroundRefresh.schedule()
+        await outboxSync.drainNow()
         await refreshSavedPlans()
         await healthSync.run()
-        await outboxSync.drainNow()
     }
 }
 

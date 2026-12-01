@@ -1,4 +1,17 @@
+import Observation
 import SwiftUI
+
+enum AppTab: Hashable {
+    case today, trips, health, settings
+}
+
+/// The tab in view, kept outside the views so that a tapped reminder can
+/// turn to Today.
+@MainActor
+@Observable
+final class Navigation {
+    var tab = AppTab.today
+}
 
 /// The four screens of the app, a tab each.
 struct RootView: View {
@@ -6,15 +19,20 @@ struct RootView: View {
     let services: AppServices
 
     var body: some View {
-        TabView {
+        @Bindable var navigation = services.navigation
+        TabView(selection: $navigation.tab) {
             TodayView(model: services.today, addPhoto: services.addPhoto, services: services)
                 .tabItem { Label("Today", systemImage: "checklist") }
+                .tag(AppTab.today)
             TripsView(model: services.trips, services: services)
                 .tabItem { Label("Trips", systemImage: "map") }
+                .tag(AppTab.trips)
             HealthView(model: services.main, settings: services.settings)
                 .tabItem { Label("Health", systemImage: "heart") }
+                .tag(AppTab.health)
             SettingsView(model: services.main, settings: services.settings)
                 .tabItem { Label("Settings", systemImage: "gearshape") }
+                .tag(AppTab.settings)
         }
         // A standalone photo has no screen showing how its upload went, so
         // that is said here, over whichever screen is in view.

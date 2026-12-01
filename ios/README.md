@@ -10,6 +10,7 @@ where the two platforms differ, this is what stands in for what:
 | Health Connect | HealthKit (steps, walking + running distance, active + resting energy, workouts) |
 | WorkManager jobs (hourly, daily, outbox, plans) | The outbox drains in the app (`Sync/OutboxSync.swift`: on every change, when the app comes to the front, when the network is back, with a growing wait between retries). The health sync runs when the app comes to the front and the last one is over an hour old, and from a background app refresh when iOS grants one. Today's and tomorrow's plans are fetched and kept (`Data/SavedPlans.swift`) at both of those moments too. |
 | Foreground service recording the trip's trail | Location updates that go on in the background on a "while using" permission (`Location/TripTracker.swift`) |
+| An alarm for the next task reminder, which fetches the plans and notifies when it goes off (`sync/ReminderScheduler.kt`) | Local notifications planned ahead (`Sync/ReminderCenter.swift`), one for each open task with a time on today's and tomorrow's kept plans, and for a daily task on the six days after; planned again whenever plans are saved or a task call is queued, sent, refused, retried or thrown away (see "Reminders") |
 | DataStore | UserDefaults, and the keychain for the token |
 | Navigation drawer, FAB, dialogs | Tabs, a "+" menu in the navigation bar, sheets |
 | `local.properties` | `ios/Local.xcconfig` |
@@ -99,6 +100,31 @@ pushes the last seven days, and every bike ride once, as the Android app does.
 HealthKit doesn't tell an app whether reading was allowed, only whether the
 user was asked: a refusal reads as zeros. The simulator has no health data
 unless you add some in its Health app.
+
+## Reminders
+
+A task written with a time, `Write journal #journal (21) @daily @20:00`, is
+reminded of at 20:00 on a day whose plan has it open (the server sends the
+time as `remind_at`; the app reads no tokens). Which tasks, and when, is
+`Data/Reminders.swift`, as on Android: the plans kept for today and tomorrow
+with the queued task calls on top, a call the server refused not counting.
+The app asks to notify the first time such a task is on the list; tapping a
+reminder opens Today.
+
+`Sync/ReminderCenter.swift` keeps one notification planned for each of them
+(`UNCalendarNotificationTrigger`, named `reminder|<day>|<task>`), takes down
+the ones no longer wanted, and takes down a shown one once its task is done
+for its day or the day is past. A daily task open on the last day kept is
+planned on the six days after it too, no more than it has steps left: iOS may
+not run the app for days. iOS keeps the soonest 64.
+
+**What iOS cannot do.** No code of the app runs when a notification goes off:
+it says what the phone knew the last time the reminders were planned (the
+app opened, a background refresh, a tick on the phone). So a task ticked
+elsewhere (on the web, in `tc`) after the app last ran is still reminded of,
+where Android fetches the plans again first. A task made on the phone with a
+time has no reminder until its plan has been fetched. Refused notifications
+remind of nothing, and nothing says so.
 
 ## Tests
 

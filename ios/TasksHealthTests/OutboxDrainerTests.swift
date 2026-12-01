@@ -272,6 +272,28 @@ final class OutboxDrainerTests {
         #expect(await api.calls == ["reopen t-bank from 1"])
     }
 
+    @Test func anUntickOfADailyTaskSaysWhichDaysStepItTakesBack() async throws {
+        let journal = PlannedTask(
+            id: "t-j", text: "Write journal (21) @daily", done: true, total: 21, doneCount: 5, repeats: "daily"
+        )
+        let api = FakeAPI()
+
+        _ = await send(await queue(.reopen, journal), api)
+        _ = await send(await queue(.reopen, bankDone), api)
+
+        #expect(
+            await api.reopens == [
+                TaskReopenRequest(doneCount: 5, day: day),
+                // Any other task's step is taken back whatever day it was done on.
+                TaskReopenRequest(doneCount: 1, day: nil),
+            ]
+        )
+        // Left out of the body, not sent as null.
+        let plainBody = try jsonKeys(try #require(await api.reopens.last))
+        #expect(plainBody["day"] == nil)
+        #expect(try jsonKeys(try #require(await api.reopens.first))["day"] as? String == day)
+    }
+
     @Test func aTypedTaskIsPlannedByItsTextOneWithAnIdByItsId() async {
         let api = FakeAPI()
 
@@ -419,6 +441,7 @@ private actor FakeAPI: OutboxAPI {
 
     private(set) var calls: [String] = []
     private(set) var completions: [Completion] = []
+    private(set) var reopens: [TaskReopenRequest] = []
     private(set) var noteRequests: [TripNoteRequest] = []
     private(set) var presignRequests: [PhotoPresignRequest] = []
     private(set) var confirmRequests: [PhotoConfirmRequest] = []
@@ -505,6 +528,7 @@ private actor FakeAPI: OutboxAPI {
 
     func reopenTask(id: String, _ body: TaskReopenRequest) async throws -> PlannedTask {
         try call("reopen \(id) from \(body.doneCount.map(String.init) ?? "nil")")
+        reopens.append(body)
         return PlannedTask(id: id, text: "")
     }
 }

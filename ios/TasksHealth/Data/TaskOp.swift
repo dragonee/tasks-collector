@@ -61,7 +61,7 @@ extension [PlannedTask] {
                 rows.filter { !op.names($0, on: on) }
             }
             func stepped(_ by: Int) -> [PlannedTask] {
-                rows.map { op.names($0, on: on) ? $0.stepped(by: by) : $0 }
+                rows.map { op.names($0, on: on) ? $0.stepped(by: by, on: on, day: op.date) : $0 }
             }
 
             switch op.type {
@@ -83,18 +83,39 @@ extension [PlannedTask] {
 
 extension PlannedTask {
     /// The task a step further (`by` = 1) or one back (-1), as the server
-    /// will describe it: a task without steps is done once, a counted one
-    /// shows the step it is on, "Do x (2/3)".
-    func stepped(by: Int) -> PlannedTask {
-        if by > 0, total == 1, done { return self }
+    /// will describe it on the list of `on` (nil: the week's plan): a task
+    /// without steps is done once, a counted one shows the step it is on,
+    /// "Do x (2/3)". `day` is the day the step is done on or taken back from.
+    ///
+    /// A daily task on a day's list is done when that day has its step: a
+    /// step of that day ticks it (once; a second does nothing) or opens it,
+    /// showing the steps done once ticked, "(5/21)". A step of another day
+    /// moves the count and leaves it ticked or open, so today's tick doesn't
+    /// tick tomorrow's line. On the week's plan it is any counted task.
+    ///
+    /// The text is rebuilt from what the server showed, which leaves out the
+    /// @ tokens of what was written.
+    func stepped(by: Int, on: String? = nil, day: String? = nil) -> PlannedTask {
+        let itsOwnDay = isDaily && on != nil && on == day
+        if by > 0, done, total == 1 || itsOwnDay { return self }
         let count = max(doneCount + by, 0)
         var next = self
         next.doneCount = count
-        next.done = count >= total
-        if total > 1 {
-            next.display = text.replacing(
+        next.done = if !isDaily || on == nil {
+            count >= total
+        } else if itsOwnDay {
+            by > 0
+        } else {
+            done
+        }
+        // Another day's line, ticked, shows that day's step, which this one
+        // doesn't change.
+        let keepsItsStep = isDaily && on != nil && !itsOwnDay && done
+        if total > 1, !keepsItsStep {
+            let step = itsOwnDay && next.done ? count : min(count + 1, total)
+            next.display = shown.replacing(
                 #/\(\d+(?:/\d+)?\)/#,
-                with: "(\(min(count + 1, total))/\(total))",
+                with: "(\(step)/\(total))",
                 maxReplacements: 1
             )
         }
