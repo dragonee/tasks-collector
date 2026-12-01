@@ -3,9 +3,12 @@ package org.polybrain.tasks.health.sync
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import java.time.LocalDate
 import org.polybrain.tasks.health.data.Outbox
+import org.polybrain.tasks.health.data.SavedPlans
 import org.polybrain.tasks.health.data.Settings
 import org.polybrain.tasks.health.data.TasksClient
+import org.polybrain.tasks.health.data.refresh
 
 /**
  * Drains the [Outbox] queue: delivers each pending trip note, photo and task
@@ -32,7 +35,23 @@ class OutboxWorker(
             TasksClient.putToPresignedUrl(url, bytes, contentType)
         }
 
+        val queuedTasks = outbox.tasks().map { it.id }.toSet()
         val hadRetryable = OutboxDrainer.drain(outbox, api, put)
+
+        // Task calls that left the outbox are no longer on top of the plans
+        // kept, which are from before them: fetch them again, or a task
+        // ticked here would be reminded of as open. Then set the reminders
+        // from what is kept now.
+        if ((queuedTasks - outbox.tasks().map { it.id }.toSet()).isNotEmpty()) {
+            runCatching {
+                SavedPlans(applicationContext).refresh(
+                    api,
+                    SavedPlans.account(snapshot.serverUrl, snapshot.apiToken),
+                    LocalDate.now(),
+                )
+            }
+        }
+        ReminderScheduler.schedule(applicationContext)
 
         // Ask WorkManager to re-run (with exponential backoff) while anything
         // still needs delivery; otherwise we're done.

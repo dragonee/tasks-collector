@@ -215,7 +215,7 @@ object OutboxDrainer {
      * each call leaves things as the first one did: planning a task that is
      * on the plan changes nothing, a completion carries the item's id as its
      * idempotency key, and a step is taken back only from the count the user
-     * saw.
+     * saw (and, for a daily task, only from the day unticked).
      *
      * A task without an id (a plain line of a plan, a task typed in before
      * this) is named by its text on the plan of the day: planning it there
@@ -260,9 +260,15 @@ object OutboxDrainer {
                     idempotencyKey = item.id,
                 ),
             )
+            // A daily task's step is the one of the day unticked; a plain
+            // counted task's last step may be of another day, so it names
+            // none.
             TaskOp.Type.REOPEN -> api.reopenTask(
                 id(),
-                TaskReopenRequest(doneCount = op.task.doneCount.takeIf { it > 0 }),
+                TaskReopenRequest(
+                    doneCount = op.task.doneCount.takeIf { it > 0 },
+                    day = op.date.takeIf { op.task.isDaily },
+                ),
             )
             TaskOp.Type.MOVE -> api.moveTask(
                 id(),

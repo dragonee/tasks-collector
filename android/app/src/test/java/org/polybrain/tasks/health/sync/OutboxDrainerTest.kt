@@ -334,6 +334,33 @@ class OutboxDrainerTest {
     }
 
     @Test
+    fun `an untick of a daily task names its day, of any other task none`() = runTest {
+        val journal = Task(
+            id = "t-journal",
+            text = "Write journal (21) @daily",
+            done = true,
+            total = 21,
+            doneCount = 5,
+            repeat = "daily",
+        )
+        val counted = Task(id = "t-x", text = "Do x (3)", total = 3, doneCount = 2)
+        val api = FakeApi()
+
+        send(queue(TaskOp.Type.REOPEN, journal), api)
+        send(queue(TaskOp.Type.REOPEN, counted), api)
+
+        assertEquals(
+            listOf(
+                "t-journal" to TaskReopenRequest(doneCount = 5, day = day),
+                // Its last step may be yesterday's: named, the server would
+                // refuse to take it back.
+                "t-x" to TaskReopenRequest(doneCount = 2, day = null),
+            ),
+            api.reopens,
+        )
+    }
+
+    @Test
     fun `a typed task is planned by its text, one with an id by its id`() = runTest {
         val api = FakeApi()
 
@@ -493,6 +520,7 @@ class OutboxDrainerTest {
     ) : TasksApi {
         val calls = mutableListOf<String>()
         val completions = mutableListOf<Pair<String, TaskCompleteRequest>>()
+        val reopens = mutableListOf<Pair<String, TaskReopenRequest>>()
 
         private fun call(line: String) {
             failing(line)?.let { throw it }
@@ -575,6 +603,7 @@ class OutboxDrainerTest {
 
         override suspend fun reopenTask(id: String, body: TaskReopenRequest): Task {
             call("reopen $id from ${body.doneCount}")
+            reopens += id to body
             return Task(id = id, text = "")
         }
 

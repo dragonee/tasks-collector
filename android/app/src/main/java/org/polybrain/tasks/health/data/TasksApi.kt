@@ -111,10 +111,12 @@ data class Task(
     // Null for a plain line of a plan: one nothing was done with as a task
     // yet. Planning its text (planText) makes it a task and gives it an id.
     @SerialName("id") val id: String? = null,
-    // As written, e.g. "Do x (3)", and as lists show it: a counted task with
-    // the step it is on, "Do x (2/3)".
+    // As written, e.g. "Do x (3) @daily @20:00", and as lists show it: a
+    // counted task with the step it is on, without the @ tokens, "Do x (2/3)".
     @SerialName("text") val text: String,
     @SerialName("display") val display: String = "",
+    // On the Daily plan of a day, a daily task is done when a step was done
+    // on that day; anywhere else, done is the task's.
     @SerialName("done") val done: Boolean = false,
     // "~" (better) / "^" (best) for a task done with that mark.
     @SerialName("mark") val mark: String? = null,
@@ -122,9 +124,19 @@ data class Task(
     // and may go past it ("add another").
     @SerialName("total") val total: Int = 1,
     @SerialName("done_count") val doneCount: Int = 0,
+    // "daily" for a task typed with @daily: one step a day, on each next
+    // day's plan until all are done. Null otherwise, and in what was saved
+    // or queued before the server sent it.
+    @SerialName("repeat") val repeat: String? = null,
+    // "20:00" for a task typed with @20:00: the phone reminds at that time
+    // while it is on the day's plan and open. Null for none.
+    @SerialName("remind_at") val remindAt: String? = null,
 ) {
     /** What a row shows. */
     val shown: String get() = display.ifEmpty { text }
+
+    /** One step a day (see [repeat]). */
+    val isDaily: Boolean get() = repeat == "daily"
 
     /** What tells this row from the others: its task, or its text while it
      * is a plain line. */
@@ -153,7 +165,8 @@ data class AgendaPlan(
 
 // GET api/v1/tasks/agenda/?date= — the plan of that day, of its week and of
 // its month. Done is the task's: a task of the week ticked on another day
-// comes back done here.
+// comes back done here. A daily task in `daily` is the exception: done when
+// its step of that day was done.
 @Serializable
 data class AgendaResponse(
     @SerialName("daily") val daily: AgendaPlan = AgendaPlan(),
@@ -221,6 +234,11 @@ data class TaskReopenRequest(
     // request sent again takes back nothing more. null: the last step,
     // whatever the count.
     @SerialName("done_count") val doneCount: Int? = null,
+    // A daily task: the day (YYYY-MM-DD) whose step is taken back. The
+    // server takes it back only while the last step was done on that day,
+    // so unticking yesterday's line leaves today's step alone. null for
+    // any other task.
+    @SerialName("day") val day: String? = null,
 )
 
 @Serializable

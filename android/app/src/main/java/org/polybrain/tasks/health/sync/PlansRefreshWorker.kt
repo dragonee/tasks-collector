@@ -13,7 +13,8 @@ import org.polybrain.tasks.health.data.refresh
  * Keeps today's and tomorrow's plans on the phone ([SavedPlans]), so that a
  * plan written on the web in the evening is on the Today list the next
  * morning, with a connection or without. Scheduled by
- * [SyncScheduler.schedulePlansRefresh]; runs only with a connection.
+ * [SyncScheduler.schedulePlansRefresh]; runs only with a connection. The task
+ * reminders come from these plans, so it sets them again after each fetch.
  */
 class PlansRefreshWorker(
     appContext: Context,
@@ -24,7 +25,7 @@ class PlansRefreshWorker(
         val snapshot = Settings(applicationContext).snapshot()
         if (!snapshot.isConfigured) return Result.success()
 
-        return try {
+        val result = try {
             SavedPlans(applicationContext).refresh(
                 TasksClient.build(snapshot.serverUrl, snapshot.apiToken),
                 SavedPlans.account(snapshot.serverUrl, snapshot.apiToken),
@@ -34,5 +35,9 @@ class PlansRefreshWorker(
         } catch (t: Throwable) {
             Result.retry()
         }
+        // The reminders are those of the plans kept, fetched now or not (a
+        // new day may have begun since the last look).
+        ReminderScheduler.schedule(applicationContext)
+        return result
     }
 }

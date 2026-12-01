@@ -1,6 +1,10 @@
 package org.polybrain.tasks.health.ui
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.work.WorkManager
@@ -29,6 +33,7 @@ import org.polybrain.tasks.health.data.TasksClient
 import org.polybrain.tasks.health.data.TrackHabitRequest
 import org.polybrain.tasks.health.data.TripSummary
 import org.polybrain.tasks.health.data.withPending
+import org.polybrain.tasks.health.sync.ReminderScheduler
 import org.polybrain.tasks.health.sync.SyncScheduler
 
 /**
@@ -172,6 +177,17 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
     /** Last habit-dialog error (load or post), shown inline; null = none. */
     private val _habitError = MutableStateFlow<String?>(null)
     val habitError: StateFlow<String?> = _habitError.asStateFlow()
+
+    /**
+     * Whether the screen should ask for notifications now: a task on the
+     * list has a time to be reminded at, and they were never asked for
+     * (only a trip asked for them before). Asked once, whatever the answer.
+     */
+    private val _askNotifications = MutableStateFlow(false)
+    val askNotifications: StateFlow<Boolean> = _askNotifications.asStateFlow()
+
+    /** Whether [askNotifications] was looked into already in this session. */
+    private var notificationsLookedAt = false
 
     init {
         // Whenever the outbox worker gets somewhere: see what is left of the
@@ -346,6 +362,7 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
             syncQueue()
             show()
             SyncScheduler.drainOutbox(getApplication())
+            scheduleReminders()
         }
     }
 
@@ -355,6 +372,7 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
             withContext(Dispatchers.IO) { outbox.remove(item) }
             queue.discard(item.id)
             show()
+            scheduleReminders()
         }
     }
 
@@ -456,6 +474,7 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
             val fetched = api.agenda(day)
             // Not kept (a full disk) is no reason not to show them.
             withContext(Dispatchers.IO) { runCatching { savedPlans.save(account, day, fetched) } }
+            scheduleReminders()
             val trip = api.listTrips(page = 1, pageSize = 1).active.firstOrNull()
             // A later fetch is on its way: its answer is the one to show.
             if (generation != reloads) return
@@ -514,7 +533,16 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
                 show()
             }
             SyncScheduler.drainOutbox(getApplication())
+            scheduleReminders()
         }
+    }
+
+    /**
+     * The plans kept or the calls queued changed, and the task reminders
+     * come from them. Not waited for: the scheduler may be busy raising one.
+     */
+    private fun scheduleReminders() {
+        viewModelScope.launch { ReminderScheduler.schedule(getApplication()) }
     }
 
     /** Take the task calls of the outbox as they are now; see [QueuedTaskOps.sync]. */
@@ -548,6 +576,31 @@ class TodayViewModel(application: Application) : AndroidViewModel(application) {
             _focusedTask.value = null
         }
         _weekPlan.value = agenda.weekly.tasks.withPending(ops, null)
+        if (_tasks.value.any { it.remindAt != null }) askForNotificationsOnce()
+    }
+
+    /**
+     * A task with a time is on the list: ask for notifications, which its
+     * reminder needs, unless they are allowed or were asked for once.
+     */
+    private fun askForNotificationsOnce() {
+        if (notificationsLookedAt) return
+        notificationsLookedAt = true
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val granted = ContextCompat.checkSelfPermission(
+            getApplication(),
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) return
+        viewModelScope.launch {
+            if (!settings.notificationsAsked()) _askNotifications.value = true
+        }
+    }
+
+    /** The screen asked for notifications: not again. */
+    fun notificationsAsked() {
+        _askNotifications.value = false
+        viewModelScope.launch { settings.setNotificationsAsked() }
     }
 
     private fun buildApi(snapshot: SettingsSnapshot): TasksApi =

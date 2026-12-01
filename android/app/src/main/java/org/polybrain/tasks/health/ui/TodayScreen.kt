@@ -1,7 +1,11 @@
 package org.polybrain.tasks.health.ui
 
+import android.Manifest
+import android.os.Build
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -92,10 +96,25 @@ fun TodayScreen(
     val waiting by vm.waiting.collectAsState()
     val failed by vm.failed.collectAsState()
     val savedAt by vm.savedAt.collectAsState()
+    val askNotifications by vm.askNotifications.collectAsState()
 
     var fabExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { vm.refresh() }
+
+    // A task on the list has a time to be reminded at: ask once for the
+    // notifications the reminder needs. Said to be asked when the question
+    // is put, so a rotation while it is up doesn't put it again; the answer
+    // is read when a reminder is due.
+    val notificationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
+    LaunchedEffect(askNotifications) {
+        if (askNotifications && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            vm.notificationsAsked()
+        }
+    }
 
     // Back collapses the speed-dial before bubbling up to the nav drawer.
     BackHandler(enabled = fabExpanded) { fabExpanded = false }
