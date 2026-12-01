@@ -151,6 +151,8 @@ final class MainModel {
             try await TasksClient.revokeToken(serverUrl: snapshot.serverUrl, apiToken: snapshot.apiToken)
             settings.saveServerConfig(url: snapshot.serverUrl, token: "")
             loginError = nil
+            // Planned ahead, the reminders would outlive the login.
+            services.reminders.plan()
         } catch {
             loginError = error.localizedDescription
         }

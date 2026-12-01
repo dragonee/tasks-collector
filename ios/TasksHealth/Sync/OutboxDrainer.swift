@@ -226,7 +226,13 @@ enum OutboxDrainer {
         case .reopen:
             _ = try await api.reopenTask(
                 id: id(),
-                TaskReopenRequest(doneCount: op.task.doneCount > 0 ? op.task.doneCount : nil)
+                TaskReopenRequest(
+                    doneCount: op.task.doneCount > 0 ? op.task.doneCount : nil,
+                    // Only a daily task's step is the day's: for a plain
+                    // counted task the day would refuse an untick of a step
+                    // done on another.
+                    day: op.task.isDaily ? op.date : nil
+                )
             )
         case .move:
             guard let toDate = op.toDate else {

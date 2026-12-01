@@ -52,6 +52,67 @@ struct TaskTests {
         #expect(agenda.monthly.tasks.isEmpty)
     }
 
+    @Test func aDailyTaskWithATimeAsTheServerSendsIt() throws {
+        let agenda = try JSONDecoder().decode(
+            AgendaResponse.self,
+            from: Data(
+                """
+                {"daily": {"tasks": [
+                   {"id": "t-j", "text": "Write journal #journal (21) @daily @20:00",
+                    "display": "Write journal #journal (5/21)", "done": true, "total": 21,
+                    "done_count": 5, "repeat": "daily", "remind_at": "20:00"},
+                   {"id": "t-c", "text": "call bank", "display": "call bank",
+                    "repeat": null, "remind_at": null}]}}
+                """.utf8
+            )
+        )
+
+        let tasks = agenda.daily.tasks
+        try #require(tasks.count == 2)
+        #expect(tasks[0].repeats == "daily")
+        #expect(tasks[0].isDaily)
+        #expect(tasks[0].remindAt == "20:00")
+        // Shown without the tokens it was written with.
+        #expect(tasks[0].shown == "Write journal #journal (5/21)")
+        #expect(tasks[1].repeats == nil)
+        #expect(!tasks[1].isDaily)
+        #expect(tasks[1].remindAt == nil)
+    }
+
+    @Test func aTaskFromBeforeRemindersReadsAsNeitherDailyNorTimed() throws {
+        // As an older server sends it, and as a plan or a call kept by an
+        // older build has it.
+        let task = try JSONDecoder().decode(
+            PlannedTask.self,
+            from: Data(#"{"id": "t-x", "text": "Do x (3)", "total": 3, "done_count": 1}"#.utf8)
+        )
+
+        #expect(task.repeats == nil)
+        #expect(task.remindAt == nil)
+        #expect(!task.isDaily)
+    }
+
+    @Test func whatIsKeptOfATaskKeepsItsRepeatAndItsTime() throws {
+        let task = PlannedTask(id: "t-j", text: "Write journal (21) @daily @20:00", repeats: "daily", remindAt: "20:00")
+
+        let kept = try JSONDecoder().decode(PlannedTask.self, from: JSONEncoder().encode(task))
+
+        #expect(kept == task)
+        // Under the server's names.
+        let body = try json(task)
+        #expect(body.contains(#""repeat":"daily""#))
+        #expect(body.contains(#""remind_at":"20:00""#))
+    }
+
+    @Test func aDailyTaskTickedTodayIsNotOneWithAllItsStepsDone() {
+        let journal = PlannedTask(
+            text: "Write journal (21) @daily", done: true, total: 21, doneCount: 5, repeats: "daily"
+        )
+
+        // So unticking it takes the day's step back, with no Add another / Reset.
+        #expect(!journal.isCountedAndDone)
+    }
+
     @Test func aRowIsToldFromTheOthersByItsTask() {
         // Two tasks may read the same; a plain line has only its text.
         #expect(task("a", "same").key == "a")

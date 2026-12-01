@@ -201,10 +201,19 @@ struct PlannedTask: Codable, Sendable, Equatable {
     /// `doneCount >= total` and may go past it ("add another").
     var total: Int = 1
     var doneCount: Int = 0
+    /// "daily" for a task that is on each day's plan until all its steps are
+    /// done, one a day (`@daily` in its text); nil for any other. (`repeat`
+    /// is Swift's own word.)
+    var repeats: String?
+    /// The time of day, "20:00", the phone reminds of the task at while it
+    /// is open on that day's plan (`@20:00` in its text); nil for none.
+    var remindAt: String?
 
     enum CodingKeys: String, CodingKey {
         case id, text, display, done, mark, total
         case doneCount = "done_count"
+        case repeats = "repeat"
+        case remindAt = "remind_at"
     }
 
     init(
@@ -214,7 +223,9 @@ struct PlannedTask: Codable, Sendable, Equatable {
         done: Bool = false,
         mark: String? = nil,
         total: Int = 1,
-        doneCount: Int = 0
+        doneCount: Int = 0,
+        repeats: String? = nil,
+        remindAt: String? = nil
     ) {
         self.id = id
         self.text = text
@@ -223,6 +234,8 @@ struct PlannedTask: Codable, Sendable, Equatable {
         self.mark = mark
         self.total = total
         self.doneCount = doneCount
+        self.repeats = repeats
+        self.remindAt = remindAt
     }
 
     init(from decoder: Decoder) throws {
@@ -234,10 +247,18 @@ struct PlannedTask: Codable, Sendable, Equatable {
         mark = try c.decodeIfPresent(String.self, forKey: .mark)
         total = try c.value(.total, or: 1)
         doneCount = try c.value(.doneCount, or: 0)
+        // Missing from what an older server sends, and from the plans and
+        // the calls an older build kept.
+        repeats = try c.decodeIfPresent(String.self, forKey: .repeats)
+        remindAt = try c.decodeIfPresent(String.self, forKey: .remindAt)
     }
 
     /// What a row shows.
     var shown: String { display.isEmpty ? text : display }
+
+    /// On the Daily plan of a day it is done when a step was done on that
+    /// day; anywhere else it is a counted task like any other.
+    var isDaily: Bool { repeats == "daily" }
 
     /// What tells this row from the others: its task, or its text while it
     /// is a plain line.
@@ -270,7 +291,8 @@ struct AgendaPlan: Codable, Sendable, Equatable {
 
 /// GET api/v1/tasks/agenda/?date= — the plan of that day, of its week and of
 /// its month. Done is the task's: a task of the week ticked on another day
-/// comes back done here.
+/// comes back done here. A daily task on the day's plan is the exception: it
+/// is done when that day has its step.
 struct AgendaResponse: Codable, Sendable, Equatable {
     var daily = AgendaPlan()
     var weekly = AgendaPlan()
@@ -358,8 +380,15 @@ struct TaskReopenRequest: Encodable, Sendable, Equatable {
     /// request sent again takes back nothing more. Nil: the last step,
     /// whatever the count.
     var doneCount: Int?
+    /// A daily task's: the day of the step taken back. The server takes it
+    /// back only while the last step was done on that day, so unticking
+    /// Monday's line never takes Tuesday's step. Nil for any other task.
+    var day: String?
 
-    enum CodingKeys: String, CodingKey { case doneCount = "done_count" }
+    enum CodingKeys: String, CodingKey {
+        case doneCount = "done_count"
+        case day
+    }
 }
 
 // MARK: - Board
