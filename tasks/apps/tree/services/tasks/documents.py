@@ -133,14 +133,16 @@ class DocumentEdit:
 
     ``finish`` settles what is left: a plain line taken out in one place and
     typed in at another, with the same text, is still the line of its task;
-    other lines typed into a plan become tasks; and a task taken off for good
-    is forgotten unless something remembers it.
+    other lines typed into a plan become tasks; a daily task taken off the
+    latest day it was on stops repeating; and a task taken off for good is
+    forgotten unless something remembers it.
     """
 
     def __init__(self):
-        # Tasks taken off a plan, and (text, task, completion) of reflection
-        # lines taken out.
+        # Tasks taken off a plan, (task, plan) of each line of a task taken
+        # out, and (text, task, completion) of reflection lines taken out.
         self._released = []
+        self._left = []
         self._unlinked = []
         # Plan lines typed in: (row, whether it is to become a task).
         self._typed = []
@@ -328,6 +330,7 @@ class DocumentEdit:
     def _drop(self, row):
         if isinstance(row, PlanLine) and row.task_id:
             self._released.append(row.task)
+            self._left.append((row.task, row.plan))
         elif isinstance(row, ReflectionLine) and row.task_id:
             self._unlinked.append((row.text, row.task, row.completion))
         row.delete()
@@ -395,6 +398,11 @@ class DocumentEdit:
                     row.save(update_fields=["completion"])
                     break
 
+        # After the whole edit: a line moved from today's plan to
+        # tomorrow's is a day skipped.
+        from . import daily
+
+        daily.left(self._left)
         collect_garbage(self._released)
 
 

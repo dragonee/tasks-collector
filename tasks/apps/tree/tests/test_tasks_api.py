@@ -93,6 +93,8 @@ class CreateAndAgendaTestCase(TaskAPITestCase):
                 "total": 1,
                 "done_count": 0,
                 "completed_at": None,
+                "repeat": None,
+                "remind_at": None,
                 "board": None,
                 "plans": [{"thread": "Daily", "pub_date": DAY.isoformat()}],
             },

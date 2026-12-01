@@ -18,6 +18,8 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response as RestResponse
 from rest_framework.views import APIView
 
+from tasks.apps.common.authentication import may_write
+
 from .forms import *
 from .models import *
 from .presenters import load_other_observations
@@ -25,7 +27,7 @@ from .serializers import *
 from .services.journalling import process_journal_entry
 from .services.journalling.preview import preview as preview_journal_entry
 from .services.photos import attach_photo_urls
-from .services.tasks import agenda, documents
+from .services.tasks import agenda, daily, documents
 from .services.today import plan_item, plan_text
 from .utils.datetime import make_last_day_of_the_month, make_last_day_of_the_week
 from .utils.statistics import get_aggregate_statistics
@@ -289,7 +291,8 @@ def today_plans(request):
 
     The Daily plan is for ``date`` (a YYYY-MM-DD query param, the caller's
     local day; defaults to the server's today), the Weekly plan for the end of
-    that week, and the Big-picture plan for the end of that month.
+    that week, and the Big-picture plan for the end of that month. A daily
+    task is carried onto the day's plan first (not for a read-only token).
     """
     raw_date = request.query_params.get("date")
     if raw_date:
@@ -302,6 +305,9 @@ def today_plans(request):
             )
     else:
         pub_date = date_cls.today()
+
+    if may_write(request):
+        daily.carry(request.user, pub_date)
 
     return RestResponse(
         {

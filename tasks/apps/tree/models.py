@@ -634,6 +634,16 @@ class HabitTracked(Event):
         max_length=32, blank=True, default="", choices=HabitRole.Role.choices
     )
 
+    # The step of a task whose hashtag tracked it, if any: taking the step
+    # back takes the entry with it (``services.tasks.operations``).
+    completion = models.ForeignKey(
+        "TaskCompleted",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="habits_tracked",
+    )
+
     template = "tree/events/habit_tracked.html"
 
     def derived_event_stream_id(self):
@@ -1296,8 +1306,15 @@ class Task(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="tasks"
     )
 
-    # May carry a step counter, "Do x (3)": see ``total``.
+    # May carry a step counter, "Do x (3)": see ``total``. And tokens:
+    # "@daily", "@20:00" (``services.tasks.tokens``).
     text = models.TextField()
+
+    # What the tokens of the text say, kept with it on every save: "daily"
+    # for a task that repeats (``services.tasks.daily``), else ""; and the
+    # time the phones remind at while it is open.
+    repeat = models.CharField(max_length=8, blank=True, default="", editable=False)
+    remind_at = models.TimeField(null=True, blank=True, editable=False)
 
     # Steps done. One for a plain task that is done; may pass ``total``.
     done_count = models.PositiveIntegerField(default=0)
@@ -1331,10 +1348,18 @@ class Task(models.Model):
         return self.text
 
     def save(self, *args, **kwargs):
+        from .services.tasks import tokens
+
         if not self.anchor:
             self.anchor = secrets.token_hex(4)
             while Task.objects.filter(anchor=self.anchor).exists():
                 self.anchor = secrets.token_hex(4)
+
+        self.repeat = tokens.repeat_of(self.text)
+        self.remind_at = tokens.remind_at_of(self.text)
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and "text" in update_fields:
+            kwargs["update_fields"] = [*update_fields, "repeat", "remind_at"]
         super().save(*args, **kwargs)
 
     @property

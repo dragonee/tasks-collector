@@ -8,12 +8,20 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 
-from ...models import JournalAdded, ReflectionLine, Task, TaskCompleted, Thread
+from ...models import (
+    HabitTracked,
+    JournalAdded,
+    ReflectionLine,
+    Task,
+    TaskCompleted,
+    Thread,
+)
 from ..boards import items
 from ..idempotency import existing_event
+from ..journalling.habit_extraction import habits_line_to_habits_tracked
 from ..progress import base_of, marker_value, parse_progress, render_count
 from ..progress import render_progress as _render_progress
-from . import board_links, documents
+from . import board_links, daily, documents, tokens
 from .base import board_thread_of, collect_garbage, create_task
 
 # The mark a completion carries, as journal lines write it ("[~] text"), and
@@ -32,27 +40,40 @@ MARK_BY_FIELD = {
 
 def step_text(task, step):
     """How a reflection records that ``step`` of the task is done: the
-    task's text, its counter (if it has one) showing the step: "Do x (2)"."""
-    progress = parse_progress(task.text)
+    task's text without its tokens, its counter (if it has one) showing the
+    step: "Do x (2)"."""
+    text = tokens.strip(task.text)
+    progress = parse_progress(text)
     if progress is None:
-        return task.text
-    return render_count(task.text, progress, step)
+        return text
+    return render_count(text, progress, step)
 
 
-def display_text(task):
-    """The task's text as lists show it: a counted task with the step it is
-    on, "Do x (2/3)"; anything else as written."""
-    progress = parse_progress(task.text)
+def display_text(task, step=None):
+    """The task's text as lists show it, without its tokens: a counted task
+    with the step it is on, "Do x (2/3)", or with ``step`` when that is the
+    one to show (the step a daily task had on the day read); anything else
+    as written."""
+    text = tokens.strip(task.text)
+    progress = parse_progress(text)
     if progress is None:
-        return task.text
-    return _render_progress(
-        task.text, progress, min(task.done_count + 1, progress.total)
-    )
+        return text
+    if step is None:
+        step = min(task.done_count + 1, progress.total)
+    return _render_progress(text, progress, step)
 
 
 def same_task_text(task_text, text):
     """Whether ``text`` names the task: its text exactly or, for a counted
-    task, with the counter in any form ("Do x (3)", "Do x (2/3)")."""
+    task, with the counter in any form ("Do x (3)", "Do x (2/3)"). Either as
+    written or as lists show it, without its tokens: "Do x (2/3)" names
+    "Do x (3) @daily" too, while "Do x (3) @daily" doesn't name "Do x (3)"."""
+    return any(
+        _same_text(written, text) for written in (task_text, tokens.strip(task_text))
+    )
+
+
+def _same_text(task_text, text):
     if task_text == text:
         return True
     if parse_progress(task_text) is None or parse_progress(text) is None:
@@ -117,8 +138,11 @@ def plan(task, plan):
 
 @transaction.atomic
 def unplan(task, plan):
-    """Take ``task`` off ``plan``. The task stays if anything remembers it."""
-    documents.remove_task(plan, task)
+    """Take ``task`` off ``plan``. The task stays if anything remembers it.
+    A daily task taken off a Daily plan stops repeating (see
+    ``daily.removed``); moved to another day (``move``) it skips one."""
+    if documents.remove_task(plan, task):
+        daily.removed(task, plan)
     collect_garbage([task])
 
 
@@ -169,6 +193,30 @@ def _journal(actor, marker_text, note, published, story):
     return journal
 
 
+def _track_habits(actor, completion, story):
+    """Track the habits the hashtags of a step's text name, as ``actor``
+    would by writing it in their journal: "Write journal #journal (4)"
+    tracks #journal with the note "#journal (4)", on the actor's Daily
+    thread, when the step was done, in the trip if there is one."""
+    found = habits_line_to_habits_tracked(completion.text, actor)
+    if not found:
+        return
+
+    thread = Thread.objects.daily(actor)
+    for occured, habit, note in found:
+        tracked = HabitTracked.objects.create(
+            occured=occured,
+            habit=habit,
+            note=note,
+            published=completion.published,
+            thread=thread,
+            created_by=actor,
+            completion=completion,
+        )
+        if story is not None:
+            story.add(tracked)
+
+
 @transaction.atomic
 def complete(
     task,
@@ -182,6 +230,7 @@ def complete(
     idempotency_key=None,
     reflection=None,
     wording=None,
+    habits=True,
 ):
     """Record that ``actor`` did a step of ``task`` on ``day``: the whole
     task, or the next of its counted steps.
@@ -194,9 +243,16 @@ def complete(
       ``^``.
     - The task's board item is ticked once the task is done.
     - ``note`` or ``story`` (a trip) make a journal entry of the actor's.
+    - With ``habits``, the habits the hashtags of the step's text name are
+      tracked. A journal entry ticking the task passes False: its own
+      hashtags are tracked when it is processed.
+
+    A daily task (``daily``) takes one step a day: its last step done on
+    ``day`` takes it off the Daily plans after that day.
 
     Returns the event; for a task without steps that is already done, the
-    one that did it (None when that predates events).
+    one that did it (None when that predates events); for a daily task that
+    had its step on ``day``, that step.
     """
     existing = existing_event(TaskCompleted, actor, idempotency_key)
     if existing is not None:
@@ -209,6 +265,15 @@ def complete(
         # A task without steps is done once; only a counted one goes on
         # ("add another").
         return task.completions.order_by("-published", "-pk").first()
+
+    if task.repeat == tokens.DAILY:
+        # One step a day: a tick queued on the phone and one made on the
+        # desktop for the same day count once.
+        that_day = (
+            task.completions.filter(day=day).order_by("-published", "-pk").first()
+        )
+        if that_day is not None:
+            return that_day
 
     at = at or timezone.now()
     step = task.done_count + 1
@@ -249,22 +314,30 @@ def complete(
     if task.done and board is not None:
         board_links.set_ticked(board, task, True)
 
+    if task.done and task.repeat == tokens.DAILY:
+        daily.finished(task, day)
+
     if note or story is not None:
         completion.journal = _journal(actor, display_text(task), note, at, story)
         completion.save(update_fields=["journal"])
+
+    if habits:
+        _track_habits(actor, completion, story)
 
     return completion
 
 
 @transaction.atomic
-def reopen(task, done_count=None):
-    """Take back the last step done on ``task``: its event and the
-    reflection lines written with it go, and its board item is unticked when
-    the task is open again. Journal entries stay.
+def reopen(task, done_count=None, day=None):
+    """Take back the last step done on ``task``: its event, the reflection
+    lines written with it and the habit entries it tracked go, and its board
+    item is unticked when the task is open again. Journal entries stay.
 
     ``done_count`` is how many steps the caller saw done: the step is taken
     back only while the task has that many, so asking twice (a request sent
-    again because its answer was lost) takes back one.
+    again because its answer was lost) takes back one. With ``day``, only
+    while the last step was done on that day: unticking a daily task on
+    Monday's plan never takes back Tuesday's step.
 
     Returns False when no step was taken back.
     """
@@ -277,6 +350,9 @@ def reopen(task, done_count=None):
         return False
 
     completion = task.completions.order_by("-published", "-pk").first()
+    if day is not None and (completion is None or completion.day != day):
+        return False
+
     if completion is not None:
         lines = completion.reflection_lines.all()
     else:
@@ -286,6 +362,8 @@ def reopen(task, done_count=None):
         )
     lines.delete()
     if completion is not None:
+        for tracked in completion.habits_tracked.all():
+            tracked.delete()
         completion.delete()
 
     task.done_count -= 1

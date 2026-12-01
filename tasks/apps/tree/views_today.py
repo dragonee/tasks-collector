@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from .models import Habit, HabitTracked, JournalAdded, Plan, Thread
 from .services.photos import attach_photo_urls
-from .services.tasks import agenda, documents
+from .services.tasks import agenda, daily, documents
 from .services.tasks.documents import DocumentEdit
 from .utils.datetime import (
     adjust_start_date_to_monday,
@@ -356,6 +356,15 @@ def today(request):
 
         return redirect(request.get_full_path())
 
+    is_daily = thread.name == Thread.DAILY
+    plan_days = {
+        "today_plan": canonical_date,
+        "tomorrow_plan": next_period.get_canonical_date(),
+    }
+    if is_daily:
+        for day in plan_days.values():
+            daily.carry(request.user, day)
+
     habits = Habit.objects.filter(user=request.user)
     tracked_habits = HabitTracked.objects.filter(
         habit__user=request.user, published__range=period.as_tuple()
@@ -378,23 +387,37 @@ def today(request):
                 if document is not None
                 else ""
             ),
+            # A daily task is done or not for the day of the plan it is on.
+            "day": plan_days.get(source) if is_daily else None,
         }
         for row in documents.rows(document, field) if document is not None else []:
             if row.task_id:
                 page_tasks[row.task.anchor] = row.task
 
-    # What the editor draws each anchor with, by anchor.
+    # What the editor draws each anchor with, by anchor. A daily task is on
+    # both plans of a Daily page, done on one and open on the other: its
+    # chip says which of the two days it had a step on.
     shown = agenda.describe(
         [agenda.task_shown(task, request.user) for task in page_tasks.values()],
         request.user,
     )
-    chips = {
-        task["anchor"]: {
-            key: task[key]
+    steps = (
+        daily.steps_on(page_tasks.values(), list(plan_days.values()))
+        if is_daily
+        else {}
+    )
+    chips = {}
+    for task, one in zip(page_tasks.values(), shown):
+        chip = {
+            key: one[key]
             for key in ("id", "text", "display", "done", "total", "done_count")
         }
-        for task in shown
-    }
+        if is_daily and one["repeat"]:
+            chip["repeat"] = one["repeat"]
+            chip["done_days"] = [
+                day.isoformat() for day in plan_days.values() if (task.pk, day) in steps
+            ]
+        chips[one["anchor"]] = chip
 
     larger_plans = [
         {"thread": plan.thread, "tasks": agenda.tasks_of(plan, request.user)}

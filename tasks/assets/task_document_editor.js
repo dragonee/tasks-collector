@@ -11,6 +11,10 @@
 // A chip is one unit: the cursor steps over it, Backspace takes it out (the
 // line is no longer that task's), and cutting a line carries it along. In a
 // plan, clicking it does a step of the task or takes the last one back.
+//
+// On a Daily page each plan's textarea says its day (data-day). A daily task
+// ("@daily") is on both plans, and is done on the one of a day it had a step
+// on: today's chip ticked, tomorrow's open.
 
 import { EditorState, Prec, RangeSetBuilder, StateEffect } from "@codemirror/state";
 import {
@@ -36,8 +40,9 @@ const form = document.getElementById("daily-form");
 const chipsElement = document.getElementById("task-document-chips");
 
 // What is known of each task on the page, by anchor: {id, text, display,
-// done, total, done_count}. An anchor typed or pasted in from elsewhere is
-// not in here until the page is saved.
+// done, total, done_count}, and for a daily task on a Daily page {repeat,
+// done_days}: which of the page's two days it had a step on. An anchor typed
+// or pasted in from elsewhere is not in here until the page is saved.
 const chips = chipsElement ? JSON.parse(chipsElement.textContent) : {};
 const busy = new Set();
 const views = [];
@@ -51,14 +56,22 @@ function anchorOf(line) {
     return { from: line.from + found.index, to: line.to, anchor: found[1] };
 }
 
+// Whether ``task`` is done as the editor of the plan of ``day`` shows it: a
+// daily task when it had a step that day, any other when it is done.
+function doneFor(task, day) {
+    if (task.repeat && day) return task.done_days.includes(day);
+    return task.done;
+}
+
 class Chip extends WidgetType {
-    constructor(anchor, kind) {
+    constructor(anchor, kind, day) {
         super();
         this.anchor = anchor;
         this.kind = kind;
+        this.day = day;
         const task = chips[anchor];
         this.state = task
-            ? `${task.done}:${task.done_count}:${busy.has(anchor)}`
+            ? `${doneFor(task, day)}:${task.done_count}:${busy.has(anchor)}`
             : "unknown";
     }
 
@@ -66,6 +79,7 @@ class Chip extends WidgetType {
         return (
             other.anchor === this.anchor &&
             other.kind === this.kind &&
+            other.day === this.day &&
             other.state === this.state
         );
     }
@@ -81,22 +95,23 @@ class Chip extends WidgetType {
             return el;
         }
 
-        el.classList.toggle("done", task.done);
+        const done = doneFor(task, this.day);
+        el.classList.toggle("done", done);
         el.classList.toggle("busy", busy.has(this.anchor));
         if (task.total > 1) {
             el.textContent = `${Math.min(task.done_count, task.total)}/${task.total}`;
         } else {
-            el.textContent = task.done ? "✓" : "○";
+            el.textContent = done ? "✓" : "○";
         }
 
         if (this.kind === "plan") {
             el.setAttribute("role", "button");
-            el.title = task.done
+            el.title = done
                 ? `Done: ${task.text}. Click to take it back`
                 : `Task: ${task.text}. Click when it is done`;
             el.addEventListener("mousedown", (event) => {
                 event.preventDefault();
-                toggle(this.anchor);
+                toggle(this.anchor, this.day);
             });
         } else {
             el.title = `About the task: ${task.text}`;
@@ -109,14 +124,15 @@ class Chip extends WidgetType {
     }
 }
 
-function decorate(view, kind) {
+function decorate(view, kind, day) {
     const builder = new RangeSetBuilder();
     for (const { from, to } of view.visibleRanges) {
         for (let pos = from; pos <= to; ) {
             const line = view.state.doc.lineAt(pos);
             const found = anchorOf(line);
             if (found) {
-                if (kind === "plan" && chips[found.anchor]?.done) {
+                const task = chips[found.anchor];
+                if (kind === "plan" && task && doneFor(task, day)) {
                     builder.add(
                         line.from,
                         line.from,
@@ -126,7 +142,9 @@ function decorate(view, kind) {
                 builder.add(
                     found.from,
                     found.to,
-                    Decoration.replace({ widget: new Chip(found.anchor, kind) }),
+                    Decoration.replace({
+                        widget: new Chip(found.anchor, kind, day),
+                    }),
                 );
             }
             pos = line.to + 1;
@@ -135,11 +153,11 @@ function decorate(view, kind) {
     return builder.finish();
 }
 
-function chipPlugin(kind) {
+function chipPlugin(kind, day) {
     return ViewPlugin.fromClass(
         class {
             constructor(view) {
-                this.decorations = decorate(view, kind);
+                this.decorations = decorate(view, kind, day);
             }
 
             update(update) {
@@ -147,7 +165,7 @@ function chipPlugin(kind) {
                     transaction.effects.some((effect) => effect.is(tasksChanged)),
                 );
                 if (update.docChanged || update.viewportChanged || told) {
-                    this.decorations = decorate(update.view, kind);
+                    this.decorations = decorate(update.view, kind, day);
                 }
             }
         },
@@ -286,20 +304,41 @@ function redraw() {
     views.forEach(({ view }) => view.dispatch({ effects: tasksChanged.of(null) }));
 }
 
-async function toggle(anchor) {
+// ``day`` is the day of the plan whose chip was clicked: a daily task does
+// that day's step, or takes it back only while its last step is that day's.
+// The moment of the click, with the date of the day the step is for, as the
+// phones send it: what the step writes (a habit's entry) is filed under that
+// day, also when yesterday's line is ticked this morning.
+function momentOn(day) {
+    const now = new Date();
+    if (day === localDate()) return now.toISOString();
+
+    const pad = (n) => String(n).padStart(2, "0");
+    const offset = -now.getTimezoneOffset();
+    const zone =
+        (offset < 0 ? "-" : "+") +
+        `${pad(Math.floor(Math.abs(offset) / 60))}:${pad(Math.abs(offset) % 60)}`;
+    const time = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    return `${day}T${time}${zone}`;
+}
+
+async function toggle(anchor, day) {
     const task = chips[anchor];
     if (!task || busy.has(anchor)) return;
 
     const notifier = Notifier({ time: 4000 });
     const token = form.querySelector("[name=csrfmiddlewaretoken]");
+    const daily = Boolean(task.repeat && day);
+    const done = doneFor(task, day);
     // A task with steps left gets another step; a done one is taken back.
-    const action = task.done ? "reopen" : "complete";
-    const body = task.done
-        ? {}
-        : {
-              day: form.dataset.completionDay || localDate(),
-              idempotency_key: makeId(),
-          };
+    const action = done ? "reopen" : "complete";
+    let body;
+    if (done) {
+        body = daily ? { day } : {};
+    } else {
+        const on = daily ? day : form.dataset.completionDay || localDate();
+        body = { day: on, at: momentOn(on), idempotency_key: makeId() };
+    }
 
     busy.add(anchor);
     redraw();
@@ -316,12 +355,19 @@ async function toggle(anchor) {
             throw new Error(`HTTP ${response.status}`);
         }
         const now = await response.json();
-        chips[anchor] = {
+        const changed = {
             ...task,
             done: now.done,
             done_count: now.done_count,
             display: now.display,
         };
+        if (daily) {
+            // The answer says whether it is done on that day.
+            const others = task.done_days.filter((one) => one !== day);
+            changed.done_days = now.done ? [...others, day] : others;
+            changed.done = now.done_count >= now.total;
+        }
+        chips[anchor] = changed;
     } catch (error) {
         notifier.error(`Could not save that: ${error.message}`);
         return;
@@ -368,6 +414,7 @@ const theme = EditorView.theme({
 
 function mount(textarea) {
     const kind = textarea.dataset.taskDocument;
+    const day = textarea.dataset.day || null;
     const baseInput = form.querySelector(`[name="${textarea.name}-base"]`);
 
     const parent = document.createElement("div");
@@ -383,7 +430,7 @@ function mount(textarea) {
                 anchorKeys,
                 keymap.of([...defaultKeymap, ...historyKeymap]),
                 typeBeforeChip,
-                chipPlugin(kind),
+                chipPlugin(kind, day),
                 placeholder(textarea.placeholder),
                 EditorView.lineWrapping,
                 EditorView.contentAttributes.of({

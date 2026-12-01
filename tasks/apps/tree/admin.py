@@ -146,6 +146,7 @@ class EventAdmin(PolymorphicParentModelAdmin):
 class HabitTrackedAdmin(PolymorphicChildModelAdmin):
     base_model = HabitTracked
     list_select_related = ("habit",)
+    raw_id_fields = ("completion",)
     # Read from the note on save.
     readonly_fields = ("values",)
 

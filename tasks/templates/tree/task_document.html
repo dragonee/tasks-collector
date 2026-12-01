@@ -1,5 +1,5 @@
 <p>
-    <textarea name="{{ editor.name }}" id="id_{{ editor.name }}" cols="40" rows="10" placeholder="{{ editor.prompt }}" data-task-document="{{ editor.kind }}">
+    <textarea name="{{ editor.name }}" id="id_{{ editor.name }}" cols="40" rows="10" placeholder="{{ editor.prompt }}" data-task-document="{{ editor.kind }}"{% if editor.day %} data-day="{{ editor.day|date:"Y-m-d" }}"{% endif %}>
 {{ editor.text }}</textarea>
     <input type="hidden" name="{{ editor.name }}-base" value="{{ editor.text }}">
 </p>

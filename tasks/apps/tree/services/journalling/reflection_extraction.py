@@ -112,6 +112,8 @@ def _record_on_task(task, author, field, text, day, at, reflection, wording=None
         return
 
     for _ in range(steps):
+        # The hashtags of the entry are tracked when it is processed, those
+        # of the line naming the task among them: not here a second time.
         tasks.complete(
             task,
             author,
@@ -120,6 +122,7 @@ def _record_on_task(task, author, field, text, day, at, reflection, wording=None
             mark=tasks.MARK_BY_FIELD[field],
             reflection=reflection,
             wording=wording if steps == 1 else None,
+            habits=False,
         )
         task.refresh_from_db()
 

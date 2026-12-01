@@ -32,7 +32,7 @@ from ..models import (
 )
 from ..services.journalling import habits_line_to_habits_tracked
 from ..services.observations.closing import close_observation
-from .factories import make_habit
+from .factories import complete, make_habit, plan_task
 
 
 class QueryCountTestCase(APITestCase):
@@ -158,6 +158,26 @@ class QueryCountTestCase(APITestCase):
             profile.habit_keywords.add(*self.habit(n).keywords.all())
 
         self.assert_constant_queries("/profile/", add)
+
+    # --- Tasks ---
+
+    def test_the_agenda_reads_the_steps_of_daily_tasks_in_one_query(self):
+        day = timezone.localdate(self.now)
+        url, params = "/api/v1/tasks/agenda/", {"date": day.isoformat()}
+
+        def do_a_step(text):
+            complete(plan_task(self.user, text, day), self.user, day)
+
+        do_a_step("Read (21)")
+        self.count_queries(url, params, False)
+        without = self.count_queries(url, params, False)
+
+        self.assert_constant_queries(
+            url, lambda n: do_a_step(f"Stretch {n} (21) @daily"), params=params
+        )
+
+        # The steps done on the day, for whether each is done that day.
+        self.assertEqual(self.count_queries(url, params, False), without + 1)
 
     def test_hashtags_are_matched_in_one_query(self):
         for n in range(3):

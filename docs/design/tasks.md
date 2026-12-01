@@ -1,7 +1,7 @@
 # Tasks
 
-How Tasks Collector knows what a task is. Current as of 2026-11-11 (migrations
-through 0101). "What is next" lists what is planned and not built.
+How Tasks Collector knows what a task is. Current as of 2026-12-01 (migrations
+through 0113). "What is next" lists what is planned and not built.
 
 ## Language
 
@@ -19,7 +19,10 @@ through 0101). "What is next" lists what is planned and not built.
 class Task(models.Model):
     id = UUIDField(primary_key=True)
     user = FK(User)                 # who made it; provenance
-    text = TextField()              # may carry a step counter: "Do x (3)"
+    text = TextField()              # may carry a step counter: "Do x (3)",
+                                    # and tokens: "@daily", "@20:00"
+    repeat = CharField()            # "daily" or "": read from the text on save
+    remind_at = TimeField(null=True)  # read from the text on save
     done_count = PositiveIntegerField(default=0)
     completed_at = DateTimeField(null=True)   # set when done_count reaches total
     anchor = CharField(max_length=8, unique=True)
@@ -54,6 +57,8 @@ class TaskCompleted(Event):         # one per step done; deleted when taken back
 - **Done is the task's.** `task.done` is `done_count >= total`, and `total` is the
   counter in the text (one without a counter). Every plan the task is on shows it
   done: a task of the week ticked on Tuesday is done in the week and on Wednesday.
+  The one exception is a daily task read from a Daily plan: it is done there when
+  it had a step on that day (see "Daily tasks and reminders").
 - **One task, several plans.** A task on the day's, the week's and the month's plan
   has three `PlanLine` rows.
 - **A counted task** keeps its steps when it moves to another day. Each step is a
@@ -154,20 +159,97 @@ then task, then plans and reflections.
 
 - `plan(task, plan)`, `unplan`, `move`, `rename`.
 - `task_for_item(user, board, item)` — the task of a board item, made if needed.
-- `complete(task, actor, day=, at=, mark=, note=, story=, idempotency_key=)`:
-  1. a `TaskCompleted`, once per idempotency key;
+- `complete(task, actor, day=, at=, mark=, note=, story=, idempotency_key=, habits=)`:
+  1. a `TaskCompleted`, once per idempotency key (and once a day for a daily
+     task);
   2. a reflection line for the actor and the other planners — good, or better /
      best for the mark `~` / `^`;
   3. the board item ticked once the task is done;
   4. with a note or a trip, a `JournalAdded` (`- [x] text` and the note). It is not
-     run through `process_journal_entry`, which would complete the task again.
-- `reopen(task, done_count=)` takes back the last step: its event and reflection
-  lines go, the item is unticked. Given `done_count`, only while the task has
-  that many steps done. Removing a reflection line never reopens a task.
+     run through `process_journal_entry`, which would complete the task again;
+  5. a `HabitTracked` for each hashtag of the step's text (next section). A
+     journal line that ticks the task passes `habits=False`: the entry's own
+     hashtags are tracked when it is processed.
+- `reopen(task, done_count=, day=)` takes back the last step: its event,
+  reflection lines and habit entries go, the item is unticked. Given
+  `done_count`, only while the task has that many steps done; given `day`, only
+  while the last step was done on that day. Removing a reflection line never
+  reopens a task.
 
 `services/tasks/agenda.py` reads a plan as tasks to show (`plan_tasks`), used by
 `api/v1/plans/today/` and the Android list. A plain line is done the way it was
 before tasks had rows: when its text is in the same period's reflection.
+
+## A hashtag in a task
+
+A step of a task whose text names a habit (`Write journal #journal (21)`) tracks
+the habit, as writing the step's text in the journal would: a `HabitTracked` of
+the actor's, on their Daily thread, published when the step was done, in the
+trip if the step was saved to one. Its note is the hashtag's part of the step's
+text, `#journal (4)`, so a metric token in the task (`#run distance=5km`) is read
+as in any note. `HabitTracked.completion` is the step; taking the step back
+deletes the entry.
+
+## Daily tasks and reminders
+
+A task's text may carry tokens besides its counter (`services/tasks/tokens.py`).
+A token stands on its own: a space or the start of the text before it, a space
+or the end after it, so `bob@example.com` is none.
+
+- `@daily`: one step a day, and the task is on each next day's Daily plan until
+  all its steps are done.
+- `@20:00`: the phones remind at that time while the task is open on the day's
+  plan.
+
+`Task.repeat` and `Task.remind_at` are read from the text on every save, the way
+`HabitTracked.values` is read from the note. Lists and reflections show the text
+without the tokens (`display_text`, `step_text`): `Write journal #journal (5/21)`,
+and the reflection says `Write journal #journal (4)`. `text` keeps them; it is
+what is edited, and editing a token in or out changes the task from then on.
+
+A daily task is one counted task that travels: `(21)` is 21 steps, and a day
+missed makes the run a day longer. It has a line on each day's Daily plan it is
+carried to (`services/tasks/daily.py`).
+
+- **Done for a day.** Read from the Daily plan of a day, it is done when a step
+  was done on that day (`TaskCompleted.day`), and shows that step: `(4/21)`
+  ticked on Monday, `(5/21)` open on Tuesday. Read anywhere else (the week's
+  plan, the board, `GET api/v1/tasks/<id>/`) it is a counted task like any other.
+  `total` and `done_count` are the task's either way.
+- **One step a day.** `complete` for a day that has its step answers with that
+  step and does nothing more: a tick queued on the phone and one made on the
+  desktop for the same day count once.
+- **Carried on read.** `daily.carry(user, day)` puts each open daily task whose
+  latest Daily line is before `day` on the plan of `day`. It runs where a day's
+  plan is read: `api/v1/tasks/agenda/`, `api/v1/plans/today/` (tc) and the day
+  page (for its day and the next). Not for a read-only token, and not for a day
+  past today + 2, so browsing far ahead makes no rows. A missed day needs
+  nothing: the next day read gets the line. The phones fetch today and tomorrow,
+  so tomorrow's plan has the task, open.
+- **The last step** done on a day takes the task off the Daily plans after that
+  day. Taken back, it is carried again.
+- **Skipping and stopping.** Moved to tomorrow (`move`), it skips today: its
+  latest line is tomorrow's and nothing is carried back. Taken off a Daily plan
+  (`unplan`, "Remove" on the phone; `daily.removed`) it stops repeating:
+  `@daily` is taken out of its text, and it is taken off the Daily plans after
+  that day, which reads had carried it to (the phones read tomorrow ahead, so
+  tomorrow almost always has it). The lines of the days before stay.
+- **On the day page** both editors show it, and the rule is the latest day
+  (`daily.left`, after the whole edit): deleting the line from both editors
+  stops it, deleting today's alone skips today (tomorrow's editor still has
+  it), and a line moved from today's editor to tomorrow's is a skip.
+- **Taking a step back.** `reopen` with `day` takes back the last step only
+  while it was done on that day, so unticking Monday's line never takes back
+  Tuesday's step.
+
+On the day page each plan's editor says its day (`data-day`), and a daily
+task's chip carries `repeat` and `done_days` (which of the page's two days it
+had a step on): done in today's editor, open in tomorrow's. Clicking it sends
+the editor's day with `complete`, and with `reopen`.
+
+The reminder is the phones' own: they keep today's and tomorrow's plans and
+remind from those (`docs/design-tasks-on-android.md`, `ios/README.md`). The
+server sends no notifications.
 
 ## API by task id
 
@@ -186,7 +268,7 @@ different one for part of every night.
 | `POST api/v1/tasks/<id>/unplan/` | `date`, `thread`? | takes it off a plan; 204 when the task is gone |
 | `POST api/v1/tasks/<id>/move/` | `from_date`, `to_date`, `thread`? | to tomorrow, to next week |
 | `POST api/v1/tasks/<id>/complete/` | `day`, `at`?, `mark`?, `note`?, `story_id`?, `idempotency_key`? | does a step |
-| `POST api/v1/tasks/<id>/reopen/` | `done_count`? | takes the last step back |
+| `POST api/v1/tasks/<id>/reopen/` | `done_count`?, `day`? | takes the last step back |
 
 `thread` is `Daily` (the default), `Weekly` or `big-picture`, and a `date` names
 the plan of that thread it falls in.
@@ -202,9 +284,15 @@ A task comes back as:
 ```json
 {"id": "…", "anchor": "91bd0a44", "text": "Do x (3)", "display": "Do x (2/3)",
  "done": false, "mark": null, "total": 3, "done_count": 1, "completed_at": null,
+ "repeat": null, "remind_at": null,
  "board": {"id": 12, "item_id": "…", "thread": "Inbox"},
  "plans": [{"thread": "Daily", "pub_date": "2026-11-11"}]}
 ```
+
+`repeat` is `"daily"` and `remind_at` a time (`"20:00"`) when the text carries
+those tokens; `display` is without them. The answer of `complete` and of
+`reopen` with `day` is the task as the Daily plan of that day shows it, which
+for a daily task is whether it had a step that day.
 
 `plans` are the caller's own. In an agenda, a plain line has `id` null; posting
 its text to `api/v1/tasks/` with the same `date` and `thread` makes it a task.
@@ -278,7 +366,10 @@ types what they mean (`services/today/operations.py`):
   (`plan_text`). The lookup is, in order: a line of that plan; the task of that
   text on the week's or the month's plan, or an open one on a recent day; the
   board item of that text; a new task. A counted task is found with its counter
-  in any form (`Do x (3)`, `Do x (2/3)`).
+  in any form (`Do x (3)`, `Do x (2/3)`), and a task with tokens also by its
+  text without them, as lists show it: `Do x (2/3)` names `Do x (3) @daily`,
+  but `Do x (3) @daily` typed in names no task written without the token
+  (`operations.same_task_text`).
 - A journal line marked `[x]` / `[~]` / `[^]` without an anchor
   (`services/journalling/`, `planned_task`). It completes the task of that text
   planned for that day, week or month. Failing that it ticks the unscheduled
