@@ -139,6 +139,93 @@ class TaskOpTest {
         assertEquals(listOf(bank), listOf(bank).withPending(listOf(remove), tomorrow))
     }
 
+    // --- a daily task: one step a day ---
+
+    private val yesterday = "2026-11-10"
+
+    // As the server shows it on the day's plan: open, on its fifth step.
+    private val journal = Task(
+        id = "t-journal",
+        text = "Write journal #journal (21) @daily @20:00",
+        display = "Write journal #journal (5/21)",
+        total = 21,
+        doneCount = 4,
+        repeat = "daily",
+        remindAt = "20:00",
+    )
+
+    @Test
+    fun `a daily task ticked shows done at once, with the steps done`() {
+        val ticked = listOf(journal).withPending(listOf(op(TaskOp.Type.COMPLETE, journal)), day).single()
+
+        assertTrue(ticked.done)
+        assertEquals(5, ticked.doneCount)
+        assertEquals("Write journal #journal (5/21)", ticked.display)
+        // Steps left: unticking it takes the step back straight away.
+        assertFalse(ticked.isCountedAndDone)
+    }
+
+    @Test
+    fun `a daily task unticked is open again, on the step it was on`() {
+        val tick = op(TaskOp.Type.COMPLETE, journal)
+        val ticked = listOf(journal).withPending(listOf(tick), day).single()
+
+        val open = listOf(journal)
+            .withPending(listOf(tick, op(TaskOp.Type.REOPEN, ticked)), day)
+            .single()
+        assertEquals(Triple(4, false, "Write journal #journal (5/21)"), Triple(open.doneCount, open.done, open.display))
+
+        // One the server says was done that day.
+        val doneThatDay = journal.copy(done = true, doneCount = 5)
+        val reopened = listOf(doneThatDay)
+            .withPending(listOf(op(TaskOp.Type.REOPEN, doneThatDay)), day)
+            .single()
+        assertEquals(Triple(4, false, "Write journal #journal (5/21)"), Triple(reopened.doneCount, reopened.done, reopened.display))
+    }
+
+    @Test
+    fun `a second tick of the same day does nothing more`() {
+        val tick = op(TaskOp.Type.COMPLETE, journal)
+
+        val once = listOf(journal).withPending(listOf(tick, tick), day).single()
+
+        assertEquals(Triple(5, true, "Write journal #journal (5/21)"), Triple(once.doneCount, once.done, once.display))
+    }
+
+    @Test
+    fun `today's tick leaves tomorrow's line open and yesterday's as it was`() {
+        val tick = op(TaskOp.Type.COMPLETE, journal)
+
+        // Tomorrow's line, fetched before the tick: open on the step after.
+        val next = listOf(journal).withPending(listOf(tick), tomorrow).single()
+        assertEquals(Triple(5, false, "Write journal #journal (6/21)"), Triple(next.doneCount, next.done, next.display))
+
+        // Yesterday's line, ticked then: it shows yesterday's step.
+        val before = journal.copy(done = true, display = "Write journal #journal (4/21)")
+        val then = listOf(before).withPending(listOf(tick), yesterday).single()
+        assertEquals(Triple(5, true, "Write journal #journal (4/21)"), Triple(then.doneCount, then.done, then.display))
+    }
+
+    @Test
+    fun `on the week's plan a daily task is done only at its total`() {
+        val stepped = listOf(journal).withPending(listOf(op(TaskOp.Type.COMPLETE, journal)), null).single()
+        assertEquals(Triple(5, false, "Write journal #journal (6/21)"), Triple(stepped.doneCount, stepped.done, stepped.display))
+
+        val last = journal.copy(doneCount = 20, display = "Write journal #journal (21/21)")
+        val all = listOf(last).withPending(listOf(op(TaskOp.Type.COMPLETE, last)), null).single()
+        assertEquals(Triple(21, true, "Write journal #journal (21/21)"), Triple(all.doneCount, all.done, all.display))
+    }
+
+    @Test
+    fun `the text shown is rebuilt from the server's, without the tokens`() {
+        val read = Task(id = "t-read", text = "Read (3) @20:00", display = "Read (1/3)", total = 3, remindAt = "20:00")
+
+        val stepped = listOf(read).withPending(listOf(op(TaskOp.Type.COMPLETE, read)), day).single()
+
+        assertEquals("Read (2/3)", stepped.display)
+        assertEquals("Read (3) @20:00", stepped.text)
+    }
+
     // --- QueuedTaskOps: which calls a list still has to show ---
 
     private fun item(id: String, createdAt: Long, failed: Boolean = false) = OutboxItem(

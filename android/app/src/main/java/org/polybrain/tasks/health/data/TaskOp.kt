@@ -68,7 +68,8 @@ fun List<Task>.withPending(ops: List<TaskOp>, on: String?): List<Task> {
     for (op in ops) {
         fun with() = if (rows.none { op.names(it, on) }) rows + op.task else rows
         fun without() = rows.filterNot { op.names(it, on) }
-        fun stepped(by: Int) = rows.map { if (op.names(it, on)) it.stepped(by) else it }
+        fun stepped(by: Int) =
+            rows.map { if (op.names(it, on)) it.stepped(by, on, op.date) else it }
 
         rows = when (op.type) {
             TaskOp.Type.PLAN, TaskOp.Type.PLAN_ITEM -> if (on == op.date) with() else rows
@@ -89,19 +90,38 @@ private val PROGRESS_MARKER = Regex("""\(\d+(?:/\d+)?\)""")
 
 /**
  * The task a step further ([by] = 1) or one back (-1), as the server will
- * describe it: a task without steps is done once, a counted one shows the
- * step it is on, "Do x (2/3)".
+ * describe it on the list of [on]: a task without steps is done once, a
+ * counted one shows the step it is on, "Do x (2/3)". [day] is the day the
+ * step is done on or taken back from.
+ *
+ * A daily task on a day's list is done when that day has its step: a step
+ * of that day ticks it (once; a second does nothing) or opens it, showing
+ * the steps done once ticked, "(5/21)". A step of another day moves the
+ * count and leaves it ticked or open, so today's tick doesn't tick
+ * tomorrow's line. On the week's plan ([on] null) it is any counted task.
+ *
+ * The text is rebuilt from what the server showed, which leaves out the @
+ * tokens of what was written.
  */
-internal fun Task.stepped(by: Int): Task {
-    if (by > 0 && total == 1 && done) return this
+internal fun Task.stepped(by: Int, on: String? = null, day: String? = null): Task {
+    val itsOwnDay = isDaily && on != null && on == day
+    if (by > 0 && done && (total == 1 || itsOwnDay)) return this
     val count = (doneCount + by).coerceAtLeast(0)
+    val stepDone = when {
+        !isDaily || on == null -> count >= total
+        itsOwnDay -> by > 0
+        else -> done
+    }
     return copy(
         doneCount = count,
-        done = count >= total,
-        display = if (total > 1) {
-            PROGRESS_MARKER.replaceFirst(text, "(${minOf(count + 1, total)}/$total)")
-        } else {
-            display
+        done = stepDone,
+        display = when {
+            total <= 1 -> display
+            // Another day's line, ticked: it shows that day's step, which
+            // this one doesn't change.
+            isDaily && on != null && !itsOwnDay && done -> display
+            itsOwnDay && stepDone -> PROGRESS_MARKER.replaceFirst(shown, "($count/$total)")
+            else -> PROGRESS_MARKER.replaceFirst(shown, "(${minOf(count + 1, total)}/$total)")
         },
     )
 }

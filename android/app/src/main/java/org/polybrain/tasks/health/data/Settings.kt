@@ -161,6 +161,25 @@ class Settings(private val context: Context) {
     val trackingPausedFlow: Flow<Boolean> =
         context.dataStore.data.map { it[TRACKING_PAUSED] ?: false }
 
+    /**
+     * The moment (a local date and time, ISO 8601) up to which task
+     * reminders have been raised: one that falls before it is not raised
+     * again (see `sync/ReminderScheduler`). Null until the first look.
+     */
+    suspend fun remindedUpTo(): String? = context.dataStore.data.first()[REMINDED_UP_TO]
+
+    suspend fun setRemindedUpTo(value: String) {
+        context.dataStore.edit { prefs -> prefs[REMINDED_UP_TO] = value }
+    }
+
+    /** Whether the Today screen has asked for notifications, for reminders. */
+    suspend fun notificationsAsked(): Boolean =
+        context.dataStore.data.first()[NOTIFICATIONS_ASKED] ?: false
+
+    suspend fun setNotificationsAsked() {
+        context.dataStore.edit { prefs -> prefs[NOTIFICATIONS_ASKED] = true }
+    }
+
     private companion object {
         val SERVER_URL = stringPreferencesKey("server_url")
         val API_TOKEN = stringPreferencesKey("api_token")
@@ -172,5 +191,7 @@ class Settings(private val context: Context) {
         val SYNCED_BIKE_SESSION_IDS = stringSetPreferencesKey("synced_bike_session_ids")
         val TRACKED_STORY_IDS = stringSetPreferencesKey("tracked_story_ids")
         val TRACKING_PAUSED = booleanPreferencesKey("tracking_paused")
+        val REMINDED_UP_TO = stringPreferencesKey("reminded_up_to")
+        val NOTIFICATIONS_ASKED = booleanPreferencesKey("notifications_asked")
     }
 }

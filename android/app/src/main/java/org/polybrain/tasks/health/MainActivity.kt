@@ -45,11 +45,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.time.LocalDate
 import kotlinx.coroutines.launch
+import org.polybrain.tasks.health.sync.ReminderScheduler
 import org.polybrain.tasks.health.ui.BoardPickerScreen
 import org.polybrain.tasks.health.ui.HealthScreen
 import org.polybrain.tasks.health.ui.MainViewModel
 import org.polybrain.tasks.health.ui.SettingsScreen
 import org.polybrain.tasks.health.ui.TodayScreen
+import org.polybrain.tasks.health.ui.TodayViewModel
 import org.polybrain.tasks.health.ui.photo.AddPhotoViewModel
 import org.polybrain.tasks.health.ui.trip.AddPhotoDialog
 import org.polybrain.tasks.health.ui.trip.TripDetailScreen
@@ -84,6 +86,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         finishLoginFrom(intent)
+        // A task reminder tapped while the app was open. Started by one, the
+        // app opens on today's list anyway.
+        if (intent.action == ReminderScheduler.ACTION_OPEN_TODAY) vm.openToday()
     }
 
     /**
@@ -111,6 +116,21 @@ private fun MainScaffold(vm: MainViewModel = viewModel()) {
     var boardPickerDate by remember { mutableStateOf<LocalDate?>(null) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+
+    // A task reminder was tapped: today's list, fetched again (going to
+    // today fetches nothing when it is the day in view already).
+    val todayVm: TodayViewModel = viewModel()
+    val openToday by vm.openToday.collectAsState()
+    LaunchedEffect(openToday) {
+        if (openToday) {
+            vm.onOpenTodayConsumed()
+            current = Destination.Today
+            tripDetailId = null
+            boardPickerDate = null
+            todayVm.goToToday()
+            todayVm.refresh()
+        }
+    }
 
     // Standalone "Add Photo" flow, launched from the Today FAB. The picker
     // hands a content Uri to the view model, which opens the photo dialog.
@@ -221,6 +241,7 @@ private fun MainScaffold(vm: MainViewModel = viewModel()) {
                             )
                         } else {
                             TodayScreen(
+                                vm = todayVm,
                                 onAddFromBoard = { boardPickerDate = it },
                                 onAddPhoto = {
                                     photoPicker.launch(

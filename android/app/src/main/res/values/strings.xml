@@ -75,6 +75,9 @@
     <string name="trip_tracking_notification_text">Sampling your location while this trip is active.</string>
     <string name="trip_note_gps_from_track">Location from your trip track (%1$s)</string>
 
+    <string name="reminder_channel_name">Task reminders</string>
+    <string name="reminder_still_open">Still open today</string>
+
     <string name="today_empty">Nothing on today\'s plan yet.</string>
     <string name="today_add_hint">Add a task</string>
     <string name="today_add_button">Add</string>

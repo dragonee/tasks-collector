@@ -15,6 +15,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Task reminders are set as an alarm, which a restart clears: the
+         reminder receiver sets it again after one. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <uses-permission android:name="android.permission.health.READ_STEPS" />
     <uses-permission android:name="android.permission.health.READ_DISTANCE" />
     <uses-permission android:name="android.permission.health.READ_EXERCISE" />
@@ -90,6 +94,19 @@
             android:name=".location.TripLocationService"
             android:exported="false"
             android:foregroundServiceType="location" />
+
+        <!-- Task reminders (sync/ReminderScheduler.kt): the alarm, which is
+             sent to it by name, and the moments it has to be set again. Not
+             exported: only the system and the app send to it. -->
+        <receiver
+            android:name=".sync.ReminderReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+            </intent-filter>
+        </receiver>
 
     </application>
 </manifest>

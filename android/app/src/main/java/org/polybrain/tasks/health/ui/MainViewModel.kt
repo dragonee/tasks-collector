@@ -15,6 +15,7 @@ import org.polybrain.tasks.health.data.TasksClient
 import org.polybrain.tasks.health.data.HabitKeyword
 import org.polybrain.tasks.health.data.TrackedHabitRequest
 import org.polybrain.tasks.health.location.TripTracker
+import org.polybrain.tasks.health.sync.ReminderScheduler
 import org.polybrain.tasks.health.sync.SyncScheduler
 import java.time.LocalDate
 import java.time.OffsetDateTime
@@ -81,6 +82,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _loginError = MutableStateFlow<String?>(null)
     val loginError: StateFlow<String?> = _loginError.asStateFlow()
 
+    /**
+     * A task reminder was tapped: the scaffold shows the Today list, on
+     * today, fetched again, and says so with [onOpenTodayConsumed].
+     */
+    private val _openToday = MutableStateFlow(false)
+    val openToday: StateFlow<Boolean> = _openToday.asStateFlow()
+
+    fun openToday() {
+        _openToday.value = true
+    }
+
+    fun onOpenTodayConsumed() {
+        _openToday.value = false
+    }
+
     /** Where the server sends the browser back to: this build of the app. */
     private val redirectUri = OAuthLogin.redirectUri(application.packageName)
 
@@ -94,6 +110,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // A phone logged in before plans were kept gets the job here; the
         // job does nothing while logged out.
         SyncScheduler.schedulePlansRefresh(application)
+        // The task reminders' alarm, in case nothing has set it since the
+        // app was installed or updated.
+        viewModelScope.launch { ReminderScheduler.schedule(getApplication()) }
         viewModelScope.launch {
             // Resume location tracking if a trip was being tracked before the
             // app was killed (the foreground service doesn't survive that).
@@ -218,6 +237,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 settings.saveServerConfig(snapshot.serverUrl, "")
                 _loginError.value = null
+                // Logged out: no alarm, and no reminder left showing.
+                ReminderScheduler.schedule(getApplication())
             } catch (t: Throwable) {
                 _loginError.value = t.message ?: t.javaClass.simpleName
             } finally {
