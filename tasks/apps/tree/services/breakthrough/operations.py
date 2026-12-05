@@ -10,6 +10,7 @@ from django.db import transaction
 
 from ...models import (
     Breakthrough,
+    ProjectedOutcome,
     ProjectedOutcomeClosed,
     ProjectedOutcomeEvolved,
     ProjectedOutcomeMoved,
@@ -66,14 +67,32 @@ def move_projected_outcome_to_next_year(projected_outcome, created_by=None):
     return new_breakthrough
 
 
-def evolve_projected_outcome(projected_outcome, note, created_by=None):
+def evolve_projected_outcome(event_stream, note, created_by=None):
     """
-    Add an evolution note to a ProjectedOutcome.
+    Add an evolution note to the projected outcome of ``event_stream``, open
+    or closed: an outcome goes on evolving after it is closed.
 
     Returns:
         The saved ProjectedOutcomeEvolved event.
+
+    Raises:
+        ProjectedOutcomeClosed.DoesNotExist: the stream has no open outcome
+        and none was closed in it.
     """
-    evolved = ProjectedOutcomeEvolved.from_projected_outcome(projected_outcome, note)
+    projected_outcome = (
+        ProjectedOutcome.objects.filter(event_stream=event_stream)
+        .select_related("breakthrough")
+        .first()
+    )
+    if projected_outcome is not None:
+        evolved = ProjectedOutcomeEvolved.from_projected_outcome(
+            projected_outcome, note
+        )
+    else:
+        closed = ProjectedOutcomeClosed.objects.filter(
+            event_stream=event_stream
+        ).latest("published")
+        evolved = ProjectedOutcomeEvolved.from_closed(closed, note)
     evolved.created_by = created_by
     evolved.save()
 

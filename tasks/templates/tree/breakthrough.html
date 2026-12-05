@@ -130,6 +130,7 @@
                                             <div class="meta">Success criteria</div>
                                         </div>
                                         {% endif %}
+                                        {% include "tree/breakthrough/evolved_section.html" with evolved_events=closed_outcome.event_stream.evolved_events event_stream_id=closed_outcome.event_stream_id %}
                                     </div>
                                 </div>
                             {% endfor %}
@@ -241,32 +242,7 @@
                                     </div>
                                 </div>
                                 {% if form.instance.pk %}
-                                <div class="field evolved-section">
-                                    <div class="meta">Evolution notes</div>
-                                    {% include "tree/breakthrough/evolved_list.html" with evolved_events=form.instance.projectedoutcomeevolved_set.all outcome_pk=form.instance.pk %}
-                                    <div class="evolved-add">
-                                        <input
-                                            type="text"
-                                            form="not-a-real-form"
-                                            name="note"
-                                            id="evolved-note-input-{{ form.instance.pk }}"
-                                            maxlength="512"
-                                            placeholder="Add an evolution note..."
-                                            data-evolved-input
-                                            data-outcome-id="{{ form.instance.pk }}"
-                                        >
-                                        <button
-                                            type="button"
-                                            class="evolved-add-btn"
-                                            hx-post="{% url 'projected-outcome-evolve' projected_outcome_id=form.instance.pk %}"
-                                            hx-target="#evolved-notes-{{ form.instance.pk }}"
-                                            hx-swap="outerHTML"
-                                            hx-include="#evolved-note-input-{{ form.instance.pk }}"
-                                            hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
-                                            data-input-id="evolved-note-input-{{ form.instance.pk }}"
-                                        >Add</button>
-                                    </div>
-                                </div>
+                                    {% include "tree/breakthrough/evolved_section.html" with evolved_events=form.instance.projectedoutcomeevolved_set.all event_stream_id=form.instance.event_stream_id %}
                                 {% endif %}
                             </div>
                         </div>

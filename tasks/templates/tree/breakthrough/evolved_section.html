@@ -1,0 +1,25 @@
+<div class="field evolved-section">
+    <div class="meta">Evolution notes</div>
+    {% include "tree/breakthrough/evolved_list.html" %}
+    <div class="evolved-add">
+        <input
+            type="text"
+            form="not-a-real-form"
+            name="note"
+            id="evolved-note-input-{{ event_stream_id }}"
+            maxlength="512"
+            placeholder="Add an evolution note..."
+            data-evolved-input
+        >
+        <button
+            type="button"
+            class="evolved-add-btn"
+            hx-post="{% url 'projected-outcome-evolve' event_stream_id=event_stream_id %}"
+            hx-target="#evolved-notes-{{ event_stream_id }}"
+            hx-swap="outerHTML"
+            hx-include="#evolved-note-input-{{ event_stream_id }}"
+            hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
+            data-input-id="evolved-note-input-{{ event_stream_id }}"
+        >Add</button>
+    </div>
+</div>
