@@ -13,6 +13,7 @@ from ..models import (
     ProjectedOutcomeEvolved,
     ProjectedOutcomeMade,
     ProjectedOutcomeMoved,
+    Thread,
 )
 from ..services.breakthrough.operations import (
     close_projected_outcome,
@@ -117,12 +118,36 @@ class EvolveProjectedOutcomeTestCase(ProjectedOutcomeTestMixin, TestCase):
     def test_adds_note_to_outcome_stream(self):
         outcome = self.create_outcome()
 
-        evolved = evolve_projected_outcome(outcome, "Halfway there")
+        evolved = evolve_projected_outcome(outcome.event_stream, "Halfway there")
 
         evolved.refresh_from_db()
         self.assertEqual(evolved.note, "Halfway there")
         self.assertEqual(evolved.projected_outcome, outcome)
         self.assertEqual(evolved.event_stream_id, outcome.event_stream_id)
+
+    def test_adds_note_after_outcome_is_closed(self):
+        outcome = self.create_outcome()
+        close_projected_outcome(outcome)
+
+        evolved = evolve_projected_outcome(outcome.event_stream, "Still holding")
+
+        evolved.refresh_from_db()
+        self.assertEqual(evolved.note, "Still holding")
+        self.assertIsNone(evolved.projected_outcome)
+        self.assertEqual(evolved.thread, Thread.objects.daily(self.user.pk))
+        self.assertEqual(
+            self.stream_types(outcome),
+            [ProjectedOutcomeMade, ProjectedOutcomeClosed, ProjectedOutcomeEvolved],
+        )
+
+    def test_refuses_outcome_deleted_without_closing(self):
+        outcome = self.create_outcome()
+        outcome.delete()
+
+        with self.assertRaises(ProjectedOutcomeClosed.DoesNotExist):
+            evolve_projected_outcome(outcome.event_stream, "Gone")
+
+        self.assertFalse(ProjectedOutcomeEvolved.objects.exists())
 
 
 class ProjectedOutcomeEndpointsTestCase(ProjectedOutcomeTestMixin, TestCase):
@@ -178,7 +203,7 @@ class ProjectedOutcomeEndpointsTestCase(ProjectedOutcomeTestMixin, TestCase):
 
     def test_evolve(self):
         outcome = self.create_outcome()
-        url = reverse("projected-outcome-evolve", args=[outcome.pk])
+        url = reverse("projected-outcome-evolve", args=[outcome.event_stream_id])
 
         response = self.client.post(url, {"note": "Halfway there"})
 
@@ -186,13 +211,39 @@ class ProjectedOutcomeEndpointsTestCase(ProjectedOutcomeTestMixin, TestCase):
         self.assertEqual(self.client.post(url, {"note": ""}).status_code, 400)
         self.assertEqual(ProjectedOutcomeEvolved.objects.count(), 1)
 
-    def test_evolve_closed_outcome_is_404(self):
+    def test_evolve_closed_outcome(self):
         outcome = self.create_outcome()
-        pk = outcome.pk
+        evolve_projected_outcome(outcome.event_stream, "Before closing")
         close_projected_outcome(outcome)
 
         response = self.client.post(
-            reverse("projected-outcome-evolve", args=[pk]), {"note": "Too late"}
+            reverse("projected-outcome-evolve", args=[outcome.event_stream_id]),
+            {"note": "After closing"},
+        )
+
+        self.assertContains(response, "Before closing")
+        self.assertContains(response, "After closing")
+
+    def test_evolve_outcome_deleted_without_closing_is_404(self):
+        outcome = self.create_outcome()
+        outcome.delete()
+
+        response = self.client.post(
+            reverse("projected-outcome-evolve", args=[outcome.event_stream_id]),
+            {"note": "Gone"},
         )
 
         self.assertEqual(response.status_code, 404)
+
+    def test_breakthrough_page_shows_and_takes_notes_of_closed_outcome(self):
+        outcome = self.create_outcome()
+        close_projected_outcome(outcome)
+        evolve_projected_outcome(outcome.event_stream, "After closing")
+
+        response = self.client.get(reverse("breakthrough", args=[2026]))
+
+        self.assertContains(response, "After closing")
+        self.assertContains(
+            response,
+            reverse("projected-outcome-evolve", args=[outcome.event_stream_id]),
+        )

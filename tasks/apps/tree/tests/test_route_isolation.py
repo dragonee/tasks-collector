@@ -308,6 +308,7 @@ class RouteIsolationTestCase(APITestCase):
         closed = both("event_stream_id", "closed_stream")
         story = both("story_id", "story")
         outcome = both("projected_outcome_id", "outcome")
+        outcome_stream = both("event_stream_id", "outcome", "event_stream_id")
         streams = self.stream_targets()
         task = private(task_id=self.task.pk)
 
@@ -335,12 +336,10 @@ class RouteIsolationTestCase(APITestCase):
             "public-observation-attachments": observation,
             "public-observation-journalize": observation,
             "breakthrough": private(year=day.year),
-            "projected-outcome-events-history": both(
-                "event_stream_id", "outcome", "event_stream_id"
-            ),
+            "projected-outcome-events-history": outcome_stream,
             "projected-outcome-close": outcome,
             "projected-outcome-move": outcome,
-            "projected-outcome-evolve": outcome,
+            "projected-outcome-evolve": outcome_stream,
             "public-diary-archive-month": private(year=day.year, month=day.month),
             "journal-entry-tag": private(journal_id=self.journal.pk)
             + both("journal_id", "trip_note"),

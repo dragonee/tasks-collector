@@ -1759,6 +1759,16 @@ class ProjectedOutcomeEvolved(Event, ProjectedOutcomeEventMixin):
             thread=_get_thread_from_breakthrough(projected_outcome.breakthrough),
         )
 
+    @staticmethod
+    def from_closed(closed, note):
+        """A note on an outcome after it was closed, in the stream it closed
+        in."""
+        return ProjectedOutcomeEvolved(
+            note=note,
+            event_stream_id=closed.event_stream_id,
+            thread=_get_thread_from_breakthrough(closed.breakthrough),
+        )
+
 
 class OtherObservationMixin:
     """Attach and detach events: the observation on the other end."""

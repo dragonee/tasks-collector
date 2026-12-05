@@ -2,6 +2,7 @@ from datetime import MAXYEAR, MINYEAR
 
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
+from django.db.models import Prefetch
 from django.forms import inlineformset_factory
 from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
@@ -86,9 +87,19 @@ def breakthrough(request, year):
 
     # Get closed and moved ProjectedOutcomes for this year's breakthrough
     if breakthrough.pk:
-        closed_outcomes = ProjectedOutcomeClosed.objects.filter(
-            breakthrough=breakthrough
-        ).order_by("-published")
+        # A closed outcome's notes are in its stream: closing cleared their
+        # link to the outcome, and notes go on after it.
+        closed_outcomes = (
+            ProjectedOutcomeClosed.objects.filter(breakthrough=breakthrough)
+            .order_by("-published")
+            .prefetch_related(
+                Prefetch(
+                    "event_stream__events",
+                    queryset=ProjectedOutcomeEvolved.objects.order_by("published"),
+                    to_attr="evolved_events",
+                )
+            )
+        )
         moved_outcomes = ProjectedOutcomeMoved.objects.filter(
             old_breakthrough=breakthrough
         ).order_by("-published")
@@ -184,27 +195,34 @@ def projected_outcome_close(request, projected_outcome_id):
 
 @require_POST
 @login_required
-def projected_outcome_evolve(request, projected_outcome_id):
-    projected_outcome = get_object_or_404(
-        ProjectedOutcome.objects.owned_by(request.user), pk=projected_outcome_id
+def projected_outcome_evolve(request, event_stream_id):
+    """Add a note to an outcome, open or closed (keyed by its stream, which
+    stays when a closed outcome is deleted)."""
+    stream = get_object_or_404(
+        EventStream.objects.owned_by(request.user),
+        pk=event_stream_id,
+        type=EventStream.Type.PROJECTED_OUTCOME,
     )
 
     form = ProjectedOutcomeEvolvedForm(request.POST)
     if not form.is_valid():
         return HttpResponseBadRequest("Invalid note")
 
-    evolve_projected_outcome(
-        projected_outcome, form.cleaned_data["note"], created_by=request.user
-    )
+    try:
+        evolve_projected_outcome(
+            stream, form.cleaned_data["note"], created_by=request.user
+        )
+    except ProjectedOutcomeClosed.DoesNotExist:
+        raise Http404("No projected outcome with this event stream")
 
     return render(
         request,
         "tree/breakthrough/evolved_list.html",
         {
             "evolved_events": ProjectedOutcomeEvolved.objects.filter(
-                event_stream_id=projected_outcome.event_stream_id
+                event_stream=stream
             ).order_by("published"),
-            "outcome_pk": projected_outcome.pk,
+            "event_stream_id": stream.pk,
         },
     )
 

@@ -291,7 +291,7 @@ urlpatterns = [
         name="projected-outcome-move",
     ),
     path(
-        "projected-outcome/<int:projected_outcome_id>/evolve/",
+        "projected-outcome/<uuid:event_stream_id>/evolve/",
         views_breakthrough.projected_outcome_evolve,
         name="projected-outcome-evolve",
     ),
